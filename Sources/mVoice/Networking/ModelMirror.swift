@@ -13,12 +13,40 @@ nonisolated enum ModelMirror {
     static let mirror = "https://maxkegfire.com/mvoice/models"
 
     /// Для проверки запасного пути: `MVOICE_MODEL_PRIMARY=https://127.0.0.1:9` в окружении
-    /// делает основной источник недоступным.
+    /// делает основной источник недоступным. Только в отладочной сборке и только https.
     static var primary: String {
+        #if DEBUG
         let value = ProcessInfo.processInfo.environment["MVOICE_MODEL_PRIMARY"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value, !value.isEmpty, URL(string: value) != nil else { return self.huggingFace }
+        guard let value, !value.isEmpty, URL(string: value)?.scheme?.lowercased() == "https" else {
+            return self.huggingFace
+        }
         return value
+        #else
+        return self.huggingFace
+        #endif
+    }
+
+    /// Ошибка проверки подлинности модели → понятный текст для карточки загрузки.
+    /// Остальные ошибки проходят как есть.
+    static func userFacing(_ error: Error) -> Error {
+        guard let integrityError = error as? ModelIntegrity.IntegrityError else { return error }
+        let message: String
+        switch integrityError {
+        case .mismatch, .unexpectedFile:
+            message = String(localized: "Скачанная модель не прошла проверку подлинности и удалена. Попробуйте позже.")
+        case .unverifiedModel:
+            message = String(localized: "Эту модель нельзя проверить в текущей версии mVoice, поэтому она не скачивается. Обновите приложение.")
+        }
+        return NSError(
+            domain: "mVoice.ModelIntegrity",
+            code: 1,
+            userInfo: [
+                NSLocalizedDescriptionKey: message,
+                NSUnderlyingErrorKey: integrityError,
+                NSDebugDescriptionErrorKey: integrityError.localizedDescription,
+            ]
+        )
     }
 
     /// Порядок попыток: основной, затем зеркало.
@@ -55,7 +83,7 @@ nonisolated enum ModelMirror {
                 lastError = error
             }
         }
-        throw lastError ?? URLError(.cannotFindHost)
+        throw self.userFacing(lastError ?? URLError(.cannotFindHost))
     }
 
     /// Загрузка через пакет MVoiceAudio: он строит адреса от `ModelRegistry.baseURL`.

@@ -1,6 +1,5 @@
 import Combine
 import Foundation
-import ZeppelinEmbed
 
 /// The sections a search result can belong to, in the order groups are shown.
 nonisolated enum AppSearchKind: CaseIterable, Sendable {
@@ -49,9 +48,8 @@ nonisolated struct AppSearchGroup: Identifiable, Equatable, Sendable {
 
 /// Turns the sidebar query into grouped results.
 ///
-/// The big three kinds are asked of the Zeppelin index; the short lists are matched
-/// in memory. Groups are the ranking: a BM25 score from one namespace means nothing
-/// next to one from another, so hits are never merged across kinds.
+/// History uses the full-text index. The smaller lists are matched directly.
+/// Each group keeps its own order.
 @MainActor
 final class AppSearchService: ObservableObject {
     static let shared = AppSearchService(
@@ -81,10 +79,9 @@ final class AppSearchService: ObservableObject {
     private let prepareIndex: @MainActor () async throws -> Void
     private let retryPreparation: @MainActor () -> Void
     private let performSearch: (@MainActor (String) async -> [AppSearchGroup])?
+    private let waitForDebounce: @MainActor () async throws -> Void
     private let readVocabulary: @Sendable () async throws -> [ParakeetVocabularyStore.VocabularyConfig.Term]
     private var task: Task<Void, Never>?
-    private var token: ZeppelinCancellationToken?
-    private var tokenID: UUID?
     private var vocabularySubscription: AnyCancellable?
     private var vocabularyTerms: [ParakeetVocabularyStore.VocabularyConfig.Term] = []
     private var hasVocabularySnapshot = false
@@ -96,6 +93,9 @@ final class AppSearchService: ObservableObject {
         prepareIndex: @escaping @MainActor () async throws -> Void = {},
         retryPreparation: @escaping @MainActor () -> Void = {},
         performSearch: (@MainActor (String) async -> [AppSearchGroup])? = nil,
+        waitForDebounce: @escaping @MainActor () async throws -> Void = {
+            try await Task.sleep(for: AppSearchService.debounce)
+        },
         readVocabulary: @escaping @Sendable () async throws -> [ParakeetVocabularyStore.VocabularyConfig.Term] = {
             try await ParakeetVocabularyStore.readSearchTerms()
         },
@@ -105,6 +105,7 @@ final class AppSearchService: ObservableObject {
         self.prepareIndex = prepareIndex
         self.retryPreparation = retryPreparation
         self.performSearch = performSearch
+        self.waitForDebounce = waitForDebounce
         self.readVocabulary = readVocabulary
         self.vocabularySubscription = notificationCenter.publisher(for: .parakeetVocabularyDidChange)
             .receive(on: DispatchQueue.main)
@@ -133,9 +134,6 @@ final class AppSearchService: ObservableObject {
         self.stopped = true
         self.task?.cancel()
         self.task = nil
-        if let token = self.token { Task { try? await token.cancel() } }
-        self.token = nil
-        self.tokenID = nil
         self.groups = []
         self.isSearching = false
         self.searchError = nil
@@ -144,11 +142,6 @@ final class AppSearchService: ObservableObject {
     private func schedule() {
         guard !self.stopped else { return }
         self.task?.cancel()
-        if let token = self.token {
-            self.token = nil
-            self.tokenID = nil
-            Task { try? await token.cancel() }
-        }
         let query = self.query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
             self.groups = []
@@ -159,8 +152,8 @@ final class AppSearchService: ObservableObject {
         self.groups = []
         self.isSearching = true
         self.searchError = nil
-        self.task = Task { [weak self] in
-            try? await Task.sleep(for: Self.debounce)
+        self.task = Task { [weak self, waitForDebounce = self.waitForDebounce] in
+            do { try await waitForDebounce() } catch { return }
             guard !Task.isCancelled, let self else { return }
             let groups = await self.search(query)
             // A newer keystroke cancelled this task while it was waiting on the
@@ -186,26 +179,9 @@ final class AppSearchService: ObservableObject {
         }
         guard !self.stopped else { return [] }
         if let performSearch = self.performSearch { return await performSearch(query) }
-        let token = try? await ZeppelinCancellationToken.create()
-        guard !Task.isCancelled, !self.stopped else {
-            if let token { try? await token.cancel() }
-            return []
-        }
-        let tokenID = UUID()
-        self.token = token
-        self.tokenID = tokenID
-        defer {
-            if self.tokenID == tokenID {
-                self.token = nil
-                self.tokenID = nil
-            }
-        }
-
-        async let history = self.hits(.history, query, token)
-        let indexed = await [
-            self.historyGroup(history, query),
-        ]
+        let history = await self.hits(.history, query)
         guard !Task.isCancelled else { return [] }
+        let indexed = [self.historyGroup(history, query)]
         let vocabulary = await self.vocabularyGroup(query)
         let inMemory = [
             self.dictionaryGroup(query),
@@ -216,13 +192,9 @@ final class AppSearchService: ObservableObject {
         return (indexed + inMemory).filter { !$0.hits.isEmpty }
     }
 
-    private func hits(
-        _ kind: SearchIndexKind,
-        _ query: String,
-        _ token: ZeppelinCancellationToken?
-    ) async -> [SearchIndex.Hit] {
+    private func hits(_ kind: SearchIndexKind, _ query: String) async -> [SearchIndex.Hit] {
         do {
-            return try await self.index.query(kind, text: query, limit: Self.limit, cancellationToken: token)
+            return try await self.index.query(kind, text: query, limit: Self.limit)
         } catch {
             if !Task.isCancelled {
                 DebugLogger.shared.warning("Search \(kind.rawValue) failed: \(error)", source: "AppSearch")

@@ -2,7 +2,7 @@ import Foundation
 
 /// A one-line excerpt of a result with the query words marked for bold.
 ///
-/// Zeppelin returns ids and scores, not match positions, so the words are found
+/// The search index returns IDs and scores. The snippet finds the matching words
 /// again here: case-insensitively and by prefix, which also covers the stemmed
 /// forms a prefix reaches (`meeting` marks `meetings`). Forms a prefix does not
 /// reach (`ran` for `run`) are not marked; the row still shows.

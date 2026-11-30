@@ -2,6 +2,10 @@
 import AVFoundation
 import Foundation
 
+enum AppSlot {
+    static var dataDirectory: URL { FileManager.default.temporaryDirectory }
+}
+
 @main
 enum DictionaryCorrectionArchiveTests {
     static func main() async throws {
@@ -60,7 +64,8 @@ enum DictionaryCorrectionArchiveTests {
             now: now.addingTimeInterval(121)
         ) == nil)
         let archive = DictionaryCorrectionArchive(directory: root)
-        try await archive.saveAccepted(example, now: now)
+        let savedID = try await archive.saveAccepted(example, now: now)
+        precondition(savedID == id)
         let folder = root.appendingPathComponent(id.uuidString)
         let json = try Data(contentsOf: folder.appendingPathComponent("example.json"))
         let decoder = JSONDecoder()
@@ -79,7 +84,8 @@ enum DictionaryCorrectionArchiveTests {
             decoded.append(contentsOf: UnsafeBufferPointer(start: buffer.floatChannelData?[0], count: Int(buffer.frameLength)))
         }
         precondition(decoded == samples, "No missing or changed PCM")
-        try await archive.saveAccepted(example)
+        let duplicateID = try await archive.saveAccepted(example)
+        precondition(duplicateID == nil, "A prior example must stay outside the scope of undo")
         let entries = try FileManager.default.contentsOfDirectory(atPath: root.path)
         precondition(Set(entries) == Set([id.uuidString, "README.txt"]), "Duplicate acceptance must not duplicate audio")
         let permissions = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("audio.wav").path)[.posixPermissions] as? NSNumber
@@ -99,7 +105,12 @@ enum DictionaryCorrectionArchiveTests {
         let reopened = DictionaryCorrectionArchive(directory: root)
         try await reopened.saveAccepted(example)
         precondition(FileManager.default.fileExists(atPath: folder.appendingPathComponent("audio.wav").path))
-        print("PASS: insertion-only text, UTF-16 ranges, stale/invalid rejection, no detection writes, complete WAV/JSON round trip, exact PCM, deduplication, permissions, quota preservation, reopen")
+        try await archive.saveAccepted(other)
+        try await archive.remove(id: id)
+        try await archive.remove(id: id)
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        precondition(Set(remaining) == Set([other.id.uuidString, "README.txt"]), "Undo must remove only its own example")
+        print("PASS: insertion-only text, UTF-16 ranges, stale/invalid rejection, no detection writes, complete WAV/JSON round trip, exact PCM, deduplication, permissions, quota preservation, reopen, removal by ID")
     }
 }
 #endif

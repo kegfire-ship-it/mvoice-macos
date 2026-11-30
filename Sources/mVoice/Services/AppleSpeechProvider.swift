@@ -5,7 +5,7 @@ import Speech
 // MARK: - Apple Speech Provider
 
 /// A TranscriptionProvider that uses Apple's native SFSpeechRecognizer.
-/// This uses Apple's system speech path and lets macOS choose local or online recognition.
+/// This uses Apple's on-device speech recognition.
 final class AppleSpeechProvider: TranscriptionProvider {
     var name: String { "Apple Speech (Legacy)" }
 
@@ -59,33 +59,34 @@ final class AppleSpeechProvider: TranscriptionProvider {
 
     // MARK: - Transcription
 
+    func validateRecordingAvailability() throws {
+        _ = try self.onDeviceRecognizer()
+    }
+
     func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         guard self.isAvailable else {
             throw NSError(domain: "AppleSpeechProvider", code: 3, userInfo: [NSLocalizedDescriptionKey: String(localized: "Speech recognition unavailable")])
         }
+
+        let recognizer = try self.onDeviceRecognizer()
 
         // 1. Convert [Float] samples to AVAudioPCMBuffer
         guard let buffer = self.createPCMBuffer(from: samples) else {
             throw NSError(domain: "AppleSpeechProvider", code: 4, userInfo: [NSLocalizedDescriptionKey: String(localized: "Failed to create audio buffer")])
         }
 
-        // 2. Ensure recognizer exists for the selected speech language
-        guard let recognizer = self.updateRecognizerIfNeeded() else {
-            throw NSError(domain: "AppleSpeechProvider", code: 5, userInfo: [NSLocalizedDescriptionKey: String(localized: "Failed to initialize SFSpeechRecognizer")])
-        }
-
         if !recognizer.isAvailable {
             throw NSError(domain: "AppleSpeechProvider", code: 6, userInfo: [NSLocalizedDescriptionKey: String(localized: "SFSpeechRecognizer is currently unavailable")])
         }
 
-        // 3. Create Request
+        // 2. Create Request
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = false // We want the final result for this chunk
-        request.requiresOnDeviceRecognition = false // Allow macOS to use the best available Apple speech path.
+        request.requiresOnDeviceRecognition = true
         request.append(buffer)
         request.endAudio() // Signal that this buffer is the complete utterance for this request
 
-        // 4. Execute Recognition
+        // 3. Execute Recognition
         return try await withCheckedThrowingContinuation { continuation in
             var hasResumed = false
 
@@ -113,6 +114,16 @@ final class AppleSpeechProvider: TranscriptionProvider {
     }
 
     // MARK: - Helpers
+
+    private func onDeviceRecognizer() throws -> SFSpeechRecognizer {
+        guard let recognizer = self.updateRecognizerIfNeeded() else {
+            throw NSError(domain: "AppleSpeechProvider", code: 5, userInfo: [NSLocalizedDescriptionKey: String(localized: "Failed to initialize SFSpeechRecognizer")])
+        }
+        guard recognizer.supportsOnDeviceRecognition else {
+            throw NSError(domain: "AppleSpeechProvider", code: 7, userInfo: [NSLocalizedDescriptionKey: String(localized: "On-device speech recognition is unavailable for the selected language.")])
+        }
+        return recognizer
+    }
 
     private func updateRecognizerIfNeeded() -> SFSpeechRecognizer? {
         let locale = SettingsStore.shared.selectedAppleSpeechLocale

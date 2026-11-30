@@ -2567,6 +2567,22 @@ final class ASRService: ObservableObject {
             return .failed
         }
 
+        if let provider = self.transcriptionProvider as? AppleSpeechProvider {
+            do {
+                try provider.validateRecordingAvailability()
+            } catch {
+                if handedOffMicrophonePreview {
+                    await self.stopHandedOffMicrophonePreviewAfterCancelledStart()
+                }
+                self.releaseDictationActivityIfNeeded()
+                self.presentAudioCaptureFailure(
+                    title: String(localized: "Dictation Unavailable"),
+                    message: error.localizedDescription
+                )
+                return .failed
+            }
+        }
+
         DebugLogger.shared.debug("🧹 Clearing buffers and state", source: "ASRService")
         self.finalText.removeAll()
         self.audioBuffer.clear(keepingCapacity: true) // specific optimization for restart
@@ -3498,7 +3514,7 @@ final class ASRService: ObservableObject {
             let finalRTF = finalAudioSeconds > 0 ? (Double(finalElapsedMs) / 1000.0) / finalAudioSeconds : 0
             DebugLogger.shared.debug("stop(): final transcription finished source=\(finalSource)", source: "ASRService")
             DebugLogger.shared.debug(
-                "Transcription completed: '\(result.text)' (confidence: \(result.confidence))",
+                "Transcription completed: textChars=\(result.text.count) (confidence: \(result.confidence))",
                 source: "ASRService"
             )
             DebugLogger.shared.info(
@@ -3549,7 +3565,7 @@ final class ASRService: ObservableObject {
             if !isolatedDictionaryCapture {
                 self.recordWordBoostHitIfAny(transcribedText: outputText)
             }
-            DebugLogger.shared.debug("After post-processing: '\(outputText)'", source: "ASRService")
+            DebugLogger.shared.debug("After post-processing: textChars=\(outputText.count)", source: "ASRService")
             self
                 .benchmarkLog(
                     "stop_end result=success totalMs=\(self.elapsedMilliseconds(since: stopStartedAt)) recordingAgeMs=\(self.elapsedMilliseconds(since: self.benchmarkRecordingStartedAt)) cleanedChars=\(outputText.count)"

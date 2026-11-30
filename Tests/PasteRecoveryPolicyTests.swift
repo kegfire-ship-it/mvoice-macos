@@ -131,10 +131,10 @@ enum PasteRecoveryPolicyTests {
         var recoveries: [PasteRecoveryEvidence.Recovery] = []
         let evidence = PasteRecoveryEvidence { recoveries.append($0) }
         evidence.verified(.unknown(reason: "baseline_unavailable"))
-        precondition(recoveries.isEmpty, "An unreadable editor alone must not spam a copy card")
+        precondition(recoveries == [.unverified], "An unverifiable insertion offers the copy card: an extra card beats lost text")
         evidence.clipboardTimedOut()
         evidence.clipboardTimedOut()
-        precondition(recoveries == [.unverified], "Unread clipboard plus unknown insertion offers one honest recovery")
+        precondition(recoveries == [.unverified], "One delivery offers at most one card")
         let confirmed = PasteRecoveryEvidence { recoveries.append($0) }
         confirmed.clipboardTimedOut()
         confirmed.verified(.confirmed(method: "value"))
@@ -144,9 +144,23 @@ enum PasteRecoveryPolicyTests {
         reversed.clipboardTimedOut()
         reversed.verified(.unknown(reason: "focus_moved"))
         precondition(recoveries == [.unverified, .unverified])
+        let confirmedOnly = PasteRecoveryEvidence { recoveries.append($0) }
+        confirmedOnly.verified(.confirmed(method: "caret"))
+        precondition(recoveries == [.unverified, .unverified], "A confirmed landing never shows a card")
         let definite = PasteRecoveryEvidence { recoveries.append($0) }
         definite.verified(.notLanded(reason: "unchanged"))
         precondition(recoveries.last == .notLanded, "A readable unchanged editor does not require a clipboard timeout")
+
+        // Direct typing (CGEvent/AX) is checked like Cmd+V: a window without a
+        // focused field accepts the events and loses the text.
+        precondition(PasteVerifier.landingCheck(verifiesLanding: true, dispatched: true, hasBaseline: true) == .readBack)
+        precondition(PasteVerifier.landingCheck(verifiesLanding: true, dispatched: true, hasBaseline: false) == .unverifiedWithoutBaseline,
+                     "No focused text field to read back (web page, desktop, other app) must still offer the card")
+        precondition(PasteVerifier.landingCheck(verifiesLanding: false, dispatched: true, hasBaseline: true) == .skip,
+                     "Spoken Send empties the field itself, so the read-back is skipped")
+        precondition(PasteVerifier.landingCheck(verifiesLanding: true, dispatched: false, hasBaseline: false) == .skip,
+                     "Undispatched deliveries show their own failure card")
+        print("PASS: every dispatched path is read back; missing baseline offers the card")
 
         let inbox = PasteRecoveryInbox()
         inbox.submit(id: 1, transcript: "earlier miss", unverified: true, now: 0, alertsEnabled: true)

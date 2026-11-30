@@ -154,7 +154,7 @@ final class SearchIndexCoordinator {
         }
     }
 
-    /// Once stopped, this instance cannot reopen namespaces or refresh search again.
+    /// Drops queued work and waits for the current reconciliation to finish.
     func stop() async {
         self.stopped = true
         self.cancellables.removeAll()

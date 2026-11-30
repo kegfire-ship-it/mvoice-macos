@@ -39,6 +39,19 @@ FluidInference — авторы библиотеки FluidAudio (Apache-2.0). К
 Если модели нет на зеркале, при недоступном HF она не скачается. Чтобы этого не было,
 её добавляют в `MIRROR` и обновляют зеркало.
 
+## Проверка подлинности
+
+Каждый файл модели сверяется с манифестом внутри подписанного приложения:
+`Vendor/MVoiceAudio/Sources/MVoiceAudio/ModelIntegrityManifest.swift` (ревизия Hugging Face,
+размер и SHA-256 каждого файла). Загрузчик качает ровно файлы из манифеста, с Hugging Face —
+с закреплённой ревизии, с зеркала — из `main`. Файл проверяется во временной папке и только
+потом переносится к моделям; не совпал — удаляется, загрузка падает, следующий источник
+пробуется заново. Модель без манифеста не качается. Код: `ModelIntegrity.swift`.
+
+Обновить модели (новая ревизия на HF или новая модель): поправить список в
+`scripts/model-manifest.py`, запустить `python3 -I scripts/model-manifest.py`, проверить diff,
+собрать приложение и обновить зеркало (ниже), иначе запасной путь не пройдёт проверку.
+
 ### Как устроено в коде
 
 `Sources/mVoice/Networking/ModelMirror.swift`:
@@ -87,7 +100,7 @@ location ^~ /mvoice/models/api/ {
 перестраивает списки папок. Бесплатно.
 
 ```bash
-scp scripts/mirror-models.py <server>:~/
+scp scripts/mirror-models.py Vendor/MVoiceAudio/Sources/MVoiceAudio/ModelIntegrityManifest.swift <server>:~/
 ```
 
 ```bash

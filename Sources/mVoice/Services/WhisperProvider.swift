@@ -1,4 +1,5 @@
 import Foundation
+import MVoiceAudio
 import TranscribeCpp
 
 /// TranscriptionProvider implementation using transcribe.cpp for Whisper and Qwen GGUF models.
@@ -81,18 +82,35 @@ final class WhisperProvider: TranscriptionProvider {
         return cacheDir.appendingPathComponent("WhisperModels")
     }
 
-    private var modelDownloadURL: URL? {
-        let modelName = self.modelName
+    /// Репозиторий Hugging Face с GGUF выбранной модели, он же ключ манифеста хэшей.
+    nonisolated static func modelRepository(forModelFile modelName: String) -> String? {
         let suffix = "-Q8_0.gguf"
         guard modelName.hasSuffix(suffix) else { return nil }
-        let repoName = String(modelName.dropLast(suffix.count))
-        return URL(string: "\(ModelMirror.primary)/handy-computer/\(repoName)-gguf/resolve/main/\(modelName)")
+        return "handy-computer/\(modelName.dropLast(suffix.count))-gguf"
     }
 
-    /// mVoice: последняя попытка загрузки идёт с зеркала (те же пути, что у Hugging Face).
-    private var mirrorModelDownloadURL: URL? {
-        guard let primary = self.modelDownloadURL else { return nil }
-        return URL(string: primary.absoluteString.replacingOccurrences(of: ModelMirror.primary, with: ModelMirror.mirror))
+    /// Ожидаемые размер и SHA-256 файла из манифеста внутри приложения.
+    /// Нет манифеста — модель не качаем: проверить подлинность нечем.
+    nonisolated static func expectedModelFile(forModelFile modelName: String) throws -> (repository: String, revision: String, file: ModelIntegrity.File) {
+        guard let repository = self.modelRepository(forModelFile: modelName) else {
+            throw ModelIntegrity.IntegrityError.unverifiedModel(repo: modelName)
+        }
+        let manifest = try ModelIntegrity.manifest(for: repository)
+        guard let file = manifest.file(at: modelName) else {
+            throw ModelIntegrity.IntegrityError.unexpectedFile(repo: repository, path: modelName)
+        }
+        return (repository, manifest.revision, file)
+    }
+
+    /// Hugging Face — закреплённая ревизия; зеркало mVoice хранит ту же копию под `main`.
+    nonisolated static func modelDownloadURL(forModelFile modelName: String, base: String) throws -> URL {
+        let expected = try self.expectedModelFile(forModelFile: modelName)
+        let manifest = ModelIntegrity.Manifest(revision: expected.revision, files: [expected.file])
+        let revision = ModelIntegrity.revision(manifest, forBaseURL: base)
+        guard let url = URL(string: "\(base)/\(expected.repository)/resolve/\(revision)/\(modelName)") else {
+            throw URLError(.badURL)
+        }
+        return url
     }
 
     private var backend: Backend {
@@ -375,12 +393,16 @@ final class WhisperProvider: TranscriptionProvider {
     }
 
     private func downloadModel(progressHandler: ((Double) -> Void)?) async throws {
-        guard let url = self.modelDownloadURL else {
-            throw NSError(
-                domain: "WhisperProvider",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: String(localized: "Invalid \(self.selectedModel.displayName) model URL")]
-            )
+        let modelName = self.modelName
+        let expected: ModelIntegrity.File
+        let url: URL
+        let mirrorURL: URL
+        do {
+            expected = try Self.expectedModelFile(forModelFile: modelName).file
+            url = try Self.modelDownloadURL(forModelFile: modelName, base: ModelMirror.primary)
+            mirrorURL = try Self.modelDownloadURL(forModelFile: modelName, base: ModelMirror.mirror)
+        } catch {
+            throw ModelMirror.userFacing(error)
         }
 
         DebugLogger.shared.info("WhisperProvider: Downloading from \(url.absoluteString)", source: "WhisperProvider")
@@ -391,11 +413,11 @@ final class WhisperProvider: TranscriptionProvider {
                 if attempt == 1 {
                     progressHandler?(0.0)
                 }
-                let source = attempt == maxAttempts ? (self.mirrorModelDownloadURL ?? url) : url
+                let source = attempt == maxAttempts ? mirrorURL : url
                 if source != url {
                     DebugLogger.shared.warning("WhisperProvider: основной источник не сработал, качаем с зеркала \(source.absoluteString)", source: "WhisperProvider")
                 }
-                try await self.downloadFile(from: source, to: self.modelURL, progressHandler: progressHandler)
+                try await self.downloadFile(from: source, to: self.modelURL, expected: expected, progressHandler: progressHandler)
                 DebugLogger.shared.info("WhisperProvider: Model downloaded successfully", source: "WhisperProvider")
                 return
             } catch let error as NSError {
@@ -431,7 +453,7 @@ final class WhisperProvider: TranscriptionProvider {
                         source: "WhisperProvider"
                     )
                 } else {
-                    if isLastAttempt { throw error }
+                    if isLastAttempt { throw ModelMirror.userFacing(error) }
                     DebugLogger.shared.warning(
                         "WhisperProvider: Download attempt \(attempt)/\(maxAttempts) failed (\(error.localizedDescription)). Retrying...",
                         source: "WhisperProvider"
@@ -444,7 +466,12 @@ final class WhisperProvider: TranscriptionProvider {
         }
     }
 
-    private func downloadFile(from url: URL, to destination: URL, progressHandler: ((Double) -> Void)?) async throws {
+    private func downloadFile(
+        from url: URL,
+        to destination: URL,
+        expected: ModelIntegrity.File,
+        progressHandler: ((Double) -> Void)?
+    ) async throws {
         var temporaryURL: URL?
         do {
             let (downloadedURL, response) = try await ProgressiveFileDownloader.download(
@@ -497,11 +524,10 @@ final class WhisperProvider: TranscriptionProvider {
                 at: destination.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.removeItem(at: destination)
-            }
-            try FileManager.default.moveItem(at: downloadedURL, to: destination)
+            // Размер и SHA-256 сверяются, пока файл во временной папке. Не совпало —
+            // скачанное удаляется, а прежний файл на месте назначения не трогается.
             temporaryURL = nil
+            try ModelIntegrity.installVerified(downloadedURL, expected: expected, to: destination)
             try Task.checkCancellation()
         } catch {
             if let temporaryURL {

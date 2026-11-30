@@ -8,7 +8,11 @@ public class DownloadUtils {
     private static let logger = AppLogger(category: "DownloadUtils")
 
     /// Shared URLSession with registry and proxy configuration
-    public static let sharedSession: URLSession = ModelRegistry.configuredSession()
+    public static let sharedSession: URLSession = URLSession(
+        configuration: ModelRegistry.configuredSession().configuration,
+        delegate: HuggingFaceRedirectDelegate(),
+        delegateQueue: nil
+    )
 
     /// Get HuggingFace token from environment if available.
     /// Supports multiple env vars for compatibility with different HuggingFace tools:
@@ -26,7 +30,7 @@ public class DownloadUtils {
         url: URL, timeout: TimeInterval = DownloadConfig.default.timeout
     ) -> URLRequest {
         var request = URLRequest(url: url, timeoutInterval: timeout)
-        if let token = huggingFaceToken {
+        if HuggingFaceRedirectDelegate.permitsAuthorization(for: url), let token = huggingFaceToken {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         return request
@@ -37,6 +41,45 @@ public class DownloadUtils {
     public static func fetchWithAuth(from url: URL) async throws -> (Data, URLResponse) {
         let request = authorizedRequest(url: url)
         return try await sharedSession.data(for: request)
+    }
+
+    /// Remote API paths must remain relative, with no traversal or empty components.
+    private static func validateRemotePath(_ path: String) throws {
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !(path as NSString).isAbsolutePath,
+            !path.contains("\0"),
+            components.allSatisfy({ !$0.isEmpty && $0 != ".." && $0 != "." })
+        else {
+            throw HuggingFaceDownloadError.invalidRemotePath(path: path)
+        }
+    }
+
+    /// Check the standardized destination and inspect existing components before filesystem writes.
+    private static func validatedDestination(for path: String, in repoPath: URL) throws -> URL {
+        try validateRemotePath(path)
+        let repoRoot = repoPath.standardizedFileURL
+        let destination = repoRoot.appendingPathComponent(path).standardizedFileURL
+        let root = repoRoot.pathComponents
+        let target = destination.pathComponents
+        guard target.count > root.count, target.starts(with: root) else {
+            throw HuggingFaceDownloadError.invalidRemotePath(path: path)
+        }
+
+        // A missing destination prevents Foundation from resolving symlinks in its parent path.
+        var componentURL = repoRoot
+        for component in target.dropFirst(root.count) {
+            componentURL.appendPathComponent(component)
+            let attributes: [FileAttributeKey: Any]
+            do {
+                attributes = try FileManager.default.attributesOfItem(atPath: componentURL.path)
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                break
+            }
+            if attributes[.type] as? FileAttributeType == .typeSymbolicLink {
+                throw HuggingFaceDownloadError.invalidRemotePath(path: path)
+            }
+        }
+        return destination
     }
 
     /// Validate that response data is JSON, not HTML error page
@@ -53,6 +96,7 @@ public class DownloadUtils {
 
     public enum HuggingFaceDownloadError: LocalizedError {
         case invalidResponse
+        case invalidRemotePath(path: String)
         case rateLimited(statusCode: Int, message: String)
         case downloadFailed(path: String, underlying: Error)
         case modelNotFound(path: String)
@@ -60,6 +104,8 @@ public class DownloadUtils {
 
         public var errorDescription: String? {
             switch self {
+            case .invalidRemotePath(let path):
+                return "Invalid remote model path: \(path)"
             case .invalidResponse:
                 return "Received an invalid response from Hugging Face."
             case .rateLimited(_, let message):
@@ -273,97 +319,29 @@ public class DownloadUtils {
     ) async throws {
         logger.info("Downloading \(repo.folderName) from HuggingFace...")
 
+        // mVoice: the file list comes from the pinned manifest inside the signed app, not from
+        // the server listing. A repo without a manifest is refused before any request or write.
+        let manifest = try ModelIntegrity.manifest(for: repo)
+        progressHandler?(DownloadProgress(fractionCompleted: 0.0, phase: .listing))
+
         let repoPath = directory.appendingPathComponent(repo.folderName)
         try FileManager.default.createDirectory(at: repoPath, withIntermediateDirectories: true)
 
         let requiredModels = ModelNames.getRequiredModelNames(for: repo, variant: variant)
         let subPath = repo.subPath  // e.g., "160ms" for parakeetEou160
 
-        // Build patterns for filtering (relative to subPath if present)
-        var patterns: [String] = []
-        for model in requiredModels {
-            if let sub = subPath {
-                patterns.append("\(sub)/\(model)/")
-            } else {
-                patterns.append("\(model)/")
+        let revision = ModelIntegrity.revision(manifest, forBaseURL: ModelRegistry.baseURL)
+        let filesToDownload: [ModelIntegrity.File] = manifest.files
+        for file in filesToDownload {
+            try validateRemotePath(file.path)
+            if let sub = subPath, !file.path.hasPrefix("\(sub)/") {
+                throw ModelIntegrity.IntegrityError.unexpectedFile(repo: repo.rawValue, path: file.path)
             }
         }
+        logger.info("Found \(filesToDownload.count) files to download at revision \(revision)")
 
-        // Get all files recursively using HuggingFace API
-        var filesToDownload: [(path: String, size: Int)] = []
-
-        func listDirectory(path: String) async throws {
-            let apiPath = path.isEmpty ? "tree/main" : "tree/main/\(path)"
-            let dirURL = try ModelRegistry.apiModels(repo.remotePath, apiPath)
-            let request = authorizedRequest(url: dirURL)
-
-            let (dirData, response) = try await sharedSession.data(for: request)
-
-            if let httpResponse = response as? HTTPURLResponse {
-                if httpResponse.statusCode == 429 || httpResponse.statusCode == 503 {
-                    throw HuggingFaceDownloadError.rateLimited(
-                        statusCode: httpResponse.statusCode, message: "Rate limited while listing files")
-                }
-            }
-
-            // Validate that response is JSON, not HTML error page
-            try validateJSONResponse(dirData, path: path)
-
-            guard let items = try JSONSerialization.jsonObject(with: dirData) as? [[String: Any]] else {
-                throw HuggingFaceDownloadError.invalidResponse
-            }
-
-            for item in items {
-                guard let itemPath = item["path"] as? String,
-                    let itemType = item["type"] as? String
-                else { continue }
-
-                if itemType == "directory" {
-                    // For subPath repos, only process paths within the subPath
-                    let shouldProcess: Bool
-                    if let sub = subPath {
-                        shouldProcess =
-                            itemPath == sub || itemPath.hasPrefix("\(sub)/")
-                            || patterns.contains { itemPath.hasPrefix($0) || $0.hasPrefix(itemPath + "/") }
-                    } else {
-                        shouldProcess =
-                            patterns.isEmpty
-                            || patterns.contains { itemPath.hasPrefix($0) || $0.hasPrefix(itemPath + "/") }
-                    }
-                    if shouldProcess {
-                        try await listDirectory(path: itemPath)
-                    }
-                } else if itemType == "file" {
-                    // For subPath repos, only include files within the subPath
-                    let shouldInclude: Bool
-                    if let sub = subPath {
-                        let isInSubPath = itemPath.hasPrefix("\(sub)/")
-                        let matchesPattern =
-                            patterns.isEmpty || patterns.contains { itemPath.hasPrefix($0) }
-                        let isMetadata =
-                            itemPath.hasSuffix(".json") || itemPath.hasSuffix(".model") || itemPath.hasSuffix(".bin")
-                        shouldInclude = isInSubPath && (matchesPattern || isMetadata)
-                    } else {
-                        shouldInclude =
-                            patterns.isEmpty || patterns.contains { itemPath.hasPrefix($0) }
-                            || itemPath.hasSuffix(".json") || itemPath.hasSuffix(".txt")
-                    }
-                    if shouldInclude {
-                        let fileSize = item["size"] as? Int ?? -1
-                        filesToDownload.append((path: itemPath, size: fileSize))
-                    }
-                }
-            }
-        }
-
-        // Start listing from subPath if specified, otherwise from root
-        progressHandler?(DownloadProgress(fractionCompleted: 0.0, phase: .listing))
-        try await listDirectory(path: subPath ?? "")
-        logger.info("Found \(filesToDownload.count) files to download")
-
-        // Compute total known bytes for byte-weighted progress.
-        // Files with unknown sizes (size == -1) are treated as 0 for weighting.
-        let totalBytes: Int64 = filesToDownload.reduce(0) { $0 + Int64(max(0, $1.size)) }
+        // Byte-weighted progress from the manifest sizes.
+        let totalBytes: Int64 = manifest.totalBytes
         var completedBytes: Int64 = 0
 
         // Download each file
@@ -373,11 +351,11 @@ public class DownloadUtils {
             if let sub = subPath, file.path.hasPrefix("\(sub)/") {
                 localPath = String(file.path.dropFirst(sub.count + 1))
             }
-            let destPath = repoPath.appendingPathComponent(localPath)
+            let destPath = try validatedDestination(for: localPath, in: repoPath)
 
             // Skip if already exists
             if FileManager.default.fileExists(atPath: destPath.path) {
-                completedBytes += Int64(max(0, file.size))
+                completedBytes += file.size
                 continue
             }
 
@@ -386,6 +364,8 @@ public class DownloadUtils {
                 at: destPath.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
+
+            _ = try validatedDestination(for: localPath, in: repoPath)
 
             // HuggingFace returns 500 for 0-byte files — create empty file locally
             if file.size == 0 {
@@ -396,7 +376,7 @@ public class DownloadUtils {
             // Download file (use original path for HuggingFace URL)
             let encodedFilePath =
                 file.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.path
-            let fileURL = try ModelRegistry.resolveModel(repo.remotePath, encodedFilePath)
+            let fileURL = try ModelRegistry.resolveModel(repo.remotePath, encodedFilePath, revision: revision)
             let request = authorizedRequest(url: fileURL)
 
             let tempFileURL: URL
@@ -431,25 +411,38 @@ public class DownloadUtils {
 
             // Validate response
             if httpResponse.statusCode == 429 || httpResponse.statusCode == 503 {
+                try? FileManager.default.removeItem(at: tempFileURL)
                 throw HuggingFaceDownloadError.rateLimited(
                     statusCode: httpResponse.statusCode,
                     message: "Rate limited while downloading \(file.path)")
             }
 
             guard (200..<300).contains(httpResponse.statusCode) else {
+                try? FileManager.default.removeItem(at: tempFileURL)
                 throw HuggingFaceDownloadError.downloadFailed(
                     path: file.path,
                     underlying: NSError(domain: "HTTP", code: httpResponse.statusCode)
                 )
             }
 
-            // Move downloaded file to destination
-            if FileManager.default.fileExists(atPath: destPath.path) {
-                try? FileManager.default.removeItem(at: destPath)
+            // Recheck after the network wait in case existing filesystem components changed.
+            do {
+                _ = try validatedDestination(for: localPath, in: repoPath)
+            } catch {
+                try? FileManager.default.removeItem(at: tempFileURL)
+                throw error
             }
-            try FileManager.default.moveItem(at: tempFileURL, to: destPath)
 
-            completedBytes += Int64(max(0, file.size))
+            // mVoice: size and SHA-256 are checked while the file is still in the temporary
+            // download location; a mismatch deletes it and nothing reaches the models folder.
+            do {
+                try ModelIntegrity.installVerified(tempFileURL, expected: file, to: destPath)
+            } catch {
+                logger.error("Integrity check failed for \(repo.rawValue)/\(file.path): \(error.localizedDescription)")
+                throw error
+            }
+
+            completedBytes += file.size
 
             if (index + 1) % 10 == 0 || index == filesToDownload.count - 1 {
                 logger.info("Downloaded \(index + 1)/\(filesToDownload.count) files")
@@ -528,6 +521,9 @@ public class DownloadUtils {
         subdirectory: String,
         to repoDirectory: URL
     ) async throws {
+        // mVoice: no manifest, no download.
+        let manifest = try ModelIntegrity.manifest(for: repo)
+        let revision = ModelIntegrity.revision(manifest, forBaseURL: ModelRegistry.baseURL)
         var filesToDownload: [(path: String, size: Int)] = []
 
         func listFiles(at path: String) async throws {
@@ -552,6 +548,8 @@ public class DownloadUtils {
                     let itemType = item["type"] as? String
                 else { continue }
 
+                try validateRemotePath(itemPath)
+
                 if itemType == "directory" {
                     try await listFiles(at: itemPath)
                 } else if itemType == "file" {
@@ -561,11 +559,15 @@ public class DownloadUtils {
             }
         }
 
+        try validateRemotePath(subdirectory)
         try await listFiles(at: subdirectory)
         logger.info("Found \(filesToDownload.count) files in \(subdirectory)")
 
         for (index, file) in filesToDownload.enumerated() {
-            let destPath = repoDirectory.appendingPathComponent(file.path)
+            let destPath = try validatedDestination(for: file.path, in: repoDirectory)
+            guard let expected = manifest.file(at: file.path) else {
+                throw ModelIntegrity.IntegrityError.unexpectedFile(repo: repo.rawValue, path: file.path)
+            }
 
             if FileManager.default.fileExists(atPath: destPath.path) {
                 continue
@@ -576,14 +578,16 @@ public class DownloadUtils {
                 withIntermediateDirectories: true
             )
 
-            if file.size == 0 {
+            _ = try validatedDestination(for: file.path, in: repoDirectory)
+
+            if expected.size == 0 {
                 FileManager.default.createFile(atPath: destPath.path, contents: Data())
                 continue
             }
 
             let encodedPath =
                 file.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.path
-            let fileURL = try ModelRegistry.resolveModel(repo.remotePath, encodedPath)
+            let fileURL = try ModelRegistry.resolveModel(repo.remotePath, encodedPath, revision: revision)
             let request = authorizedRequest(url: fileURL)
 
             let (tempURL, response) = try await sharedSession.download(for: request)
@@ -604,10 +608,8 @@ public class DownloadUtils {
                 )
             }
 
-            if FileManager.default.fileExists(atPath: destPath.path) {
-                try? FileManager.default.removeItem(at: destPath)
-            }
-            try FileManager.default.moveItem(at: tempURL, to: destPath)
+            _ = try validatedDestination(for: file.path, in: repoDirectory)
+            try ModelIntegrity.installVerified(tempURL, expected: expected, to: destPath)
 
             if (index + 1) % 5 == 0 || index == filesToDownload.count - 1 {
                 logger.info("Downloaded \(index + 1)/\(filesToDownload.count) \(subdirectory) files")
@@ -664,6 +666,30 @@ public class DownloadUtils {
     }
 }
 
+/// Strip credentials on every redirect that leaves the HTTPS Hugging Face host boundary.
+private class HuggingFaceRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static func permitsAuthorization(for url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else {
+            return false
+        }
+        return host == "huggingface.co" || host.hasSuffix(".huggingface.co")
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        var redirectedRequest = request
+        if request.url.map({ Self.permitsAuthorization(for: $0) }) != true {
+            redirectedRequest.setValue(nil, forHTTPHeaderField: "Authorization")
+        }
+        completionHandler(redirectedRequest)
+    }
+}
+
 // MARK: - URLSession download delegate for byte-level progress
 
 private final class DownloadTaskHolder: @unchecked Sendable {
@@ -691,7 +717,7 @@ private final class DownloadTaskHolder: @unchecked Sendable {
 
 /// Delegate-backed downloads are required for continuous `didWriteData` events.
 /// Foundation's async download convenience only surfaced file-completion updates here.
-private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+private final class DownloadProgressDelegate: HuggingFaceRedirectDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
     typealias Completion = @Sendable (Result<(URL, HTTPURLResponse), Error>) -> Void
 
     private let onProgress: @Sendable (Int64, Int64) -> Void

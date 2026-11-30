@@ -55,13 +55,18 @@ final class AppSearchServiceTests: XCTestCase {
 
     /// Two keystrokes in quick succession: only the second one's answer may land.
     func testANewerQueryReplacesOneStillDebouncing() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("AppSearchServiceTests-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let service = AppSearchService(index: SearchIndex(root: MVZeppelinRoot(root: root)))
+        let debounce = AppSearchDebounceGate()
+        let service = AppSearchService(index: SearchIndex(), waitForDebounce: { await debounce.wait() })
+        defer {
+            service.stop()
+            debounce.releaseAll()
+        }
 
-        service.query = "launch at startup"
-        service.query = "accent color"
+        service.query = "автозапуск"
+        try await self.waitUntil { debounce.calls == 1 }
+        service.query = "оформление"
+        try await self.waitUntil { debounce.calls == 2 }
+        debounce.releaseAll()
         try await self.waitUntil { !service.isSearching && !service.groups.isEmpty }
 
         let settings = try XCTUnwrap(service.groups.first { $0.kind == .settings })
@@ -73,18 +78,23 @@ final class AppSearchServiceTests: XCTestCase {
     }
 
     func testChangingQueryImmediatelyInvalidatesPublishedResults() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("AppSearchServiceTests-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let service = AppSearchService(index: SearchIndex(root: MVZeppelinRoot(root: root)))
+        let service = AppSearchService(index: SearchIndex(), waitForDebounce: {})
+        defer { service.stop() }
 
-        service.query = "launch at startup"
+        service.query = "автозапуск"
         try await self.waitUntil { !service.isSearching && !service.groups.isEmpty }
-        XCTAssertFalse(service.groups.isEmpty)
+        let settings = try XCTUnwrap(service.groups.first { $0.kind == .settings })
+        XCTAssertTrue(settings.hits.contains { $0.target == .settings(.launchAtStartup) })
+        XCTAssertFalse(settings.hits.contains { $0.target == .settings(.accentColor) })
 
-        service.query = "accent color"
+        service.query = "оформление"
 
         XCTAssertTrue(service.groups.isEmpty)
+        XCTAssertTrue(service.isSearching)
+        try await self.waitUntil { !service.isSearching }
+        let updated = try XCTUnwrap(service.groups.first { $0.kind == .settings })
+        XCTAssertTrue(updated.hits.contains { $0.target == .settings(.accentColor) })
+        XCTAssertFalse(updated.hits.contains { $0.target == .settings(.launchAtStartup) })
     }
 
     private func waitUntil(_ condition: () async -> Bool) async throws {
@@ -114,7 +124,7 @@ final class AppSearchServiceTests: XCTestCase {
         let service = AppSearchService(prepareIndex: { try await gate.wait() }, performSearch: { query in
             queried.append(query)
             return Self.queryGroup(query)
-        })
+        }, waitForDebounce: {})
         service.query = "old"
         do {
             try await self.waitUntil { await gate.hasStarted() }
@@ -141,7 +151,7 @@ final class AppSearchServiceTests: XCTestCase {
         let service = AppSearchService(prepareIndex: { try await gate.wait() }, performSearch: { query in
             queried.append(query)
             return Self.queryGroup(query)
-        })
+        }, waitForDebounce: {})
         service.query = "new"
         do {
             try await self.waitUntil { await gate.hasStarted() }
@@ -185,6 +195,7 @@ final class AppSearchServiceTests: XCTestCase {
                 queried.append(query)
                 return Self.queryGroup(query)
             },
+            waitForDebounce: {},
             notificationCenter: center
         )
         defer { service.stop() }
@@ -220,7 +231,11 @@ final class AppSearchServiceTests: XCTestCase {
         service.query = "after stop"
         service.refresh()
         center.post(name: .parakeetVocabularyDidChange, object: nil)
-        try await Task.sleep(for: .milliseconds(120))
+        // Drain the private subscription's queued delivery before asserting
+        // that a post-stop cache invalidation cannot schedule more work.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
         XCTAssertEqual(retryCalls, 1)
         XCTAssertEqual(preparationCalls, 5)
         XCTAssertEqual(queried, ["new"])
@@ -234,23 +249,20 @@ final class AppSearchServiceTests: XCTestCase {
         let service = AppSearchService(performSearch: { query in
             await gate.run(query)
             return Self.queryGroup(query)
-        })
+        }, waitForDebounce: {})
         service.query = "old"
         do {
-            try await self.waitUntil { await gate.calls().contains("old") }
+            try await self.waitUntil { gate.calls().contains("old") }
             service.query = "new"
             try await self.waitUntil { !service.isSearching && service.groups == Self.queryGroup("new") }
-            await gate.release("old")
-            try await self.waitUntil { await gate.finished().contains("old") }
-            // The completion is delivered through the real schedule task; give
-            // that main-actor continuation a turn before checking non-effects.
-            await Task.yield()
+            gate.release("old")
+            try await self.waitUntil { gate.finished().contains("old") }
             XCTAssertEqual(service.groups, Self.queryGroup("new"))
             XCTAssertFalse(service.isSearching)
             XCTAssertNil(service.searchError)
         } catch {
             service.query = ""
-            await gate.release("old")
+            gate.release("old")
             throw error
         }
         service.query = ""
@@ -261,23 +273,22 @@ final class AppSearchServiceTests: XCTestCase {
         let service = AppSearchService(performSearch: { query in
             await gate.run(query)
             return Self.queryGroup(query)
-        })
+        }, waitForDebounce: {})
         service.query = "old"
         do {
-            try await self.waitUntil { await gate.calls().contains("old") }
+            try await self.waitUntil { gate.calls().contains("old") }
             service.query = "   "
             XCTAssertTrue(service.groups.isEmpty)
             XCTAssertFalse(service.isSearching)
             XCTAssertNil(service.searchError)
-            await gate.release("old")
-            try await self.waitUntil { await gate.finished().contains("old") }
-            await Task.yield()
+            gate.release("old")
+            try await self.waitUntil { gate.finished().contains("old") }
             XCTAssertTrue(service.groups.isEmpty)
             XCTAssertFalse(service.isSearching)
             XCTAssertNil(service.searchError)
         } catch {
             service.query = ""
-            await gate.release("old")
+            gate.release("old")
             throw error
         }
     }
@@ -288,25 +299,22 @@ final class AppSearchServiceTests: XCTestCase {
         let service = AppSearchService(prepareIndex: { preparationCalls += 1 }, performSearch: { query in
             await gate.run(query)
             return Self.queryGroup(query)
-        })
+        }, waitForDebounce: {})
         service.query = "old"
         do {
-            try await self.waitUntil { await gate.calls().contains("old") }
+            try await self.waitUntil { gate.calls().contains("old") }
             XCTAssertEqual(preparationCalls, 1)
             service.stop()
             XCTAssertTrue(service.groups.isEmpty)
             XCTAssertFalse(service.isSearching)
             XCTAssertNil(service.searchError)
-            await gate.release("old")
-            try await self.waitUntil { await gate.finished().contains("old") }
+            gate.release("old")
+            try await self.waitUntil { gate.finished().contains("old") }
             service.query = "new"
             service.refresh()
             let direct = await service.search("direct after stop")
             XCTAssertTrue(direct.isEmpty)
-            // Beyond the real 80 ms debounce, any incorrectly restarted task
-            // would reach the runner and be visible in this gate's call list.
-            try await Task.sleep(for: .milliseconds(120))
-            let calls = await gate.calls()
+            let calls = gate.calls()
             XCTAssertEqual(calls, ["old"])
             XCTAssertEqual(preparationCalls, 1)
             XCTAssertTrue(service.groups.isEmpty)
@@ -314,30 +322,24 @@ final class AppSearchServiceTests: XCTestCase {
             XCTAssertNil(service.searchError)
         } catch {
             service.stop()
-            await gate.release("old")
+            gate.release("old")
             throw error
         }
     }
 
     private func withVocabularyProbe(failingReads: Set<Int> = [], _ body: (AppSearchService, AppSearchVocabularyProbe, NotificationCenter) async throws -> Void) async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("AppSearchVocabularyTests-\(UUID().uuidString)", isDirectory: true)
-        let database = MVZeppelinRoot(root: directory)
         let loader = AppSearchVocabularyProbe(failingReads: failingReads)
         let center = NotificationCenter()
-        let service = AppSearchService(index: SearchIndex(root: database), readVocabulary: { try await loader.read() }, notificationCenter: center)
+        let service = AppSearchService(index: SearchIndex(), waitForDebounce: {}, readVocabulary: { try await loader.read() }, notificationCenter: center)
         do {
             try await body(service, loader, center)
         } catch {
             service.stop()
             await loader.releaseAll()
-            await database.closeAll()
-            try? FileManager.default.removeItem(at: directory)
             throw error
         }
         service.stop()
         await loader.releaseAll()
-        await database.closeAll()
-        try? FileManager.default.removeItem(at: directory)
     }
 
     private static func vocabularyTargets(_ groups: [AppSearchGroup]) -> [AppSearchHit.Target] {
@@ -456,6 +458,26 @@ final class AppSearchServiceTests: XCTestCase {
     }
 }
 
+/// Holds each scheduled query before preparation without relying on elapsed time.
+@MainActor
+private final class AppSearchDebounceGate {
+    private(set) var calls = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        self.calls += 1
+        await withCheckedContinuation { self.waiters.append($0) }
+    }
+
+    func releaseAll() {
+        let waiters = self.waiters
+        self.waiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+}
+
 private actor AppSearchPreparationGate {
     enum Failure: Error { case unavailable }
     private var started = false
@@ -482,7 +504,10 @@ private actor AppSearchPreparationGate {
     }
 }
 
-private actor AppSearchQueryGate {
+/// Finishing the runner and publishing (or rejecting) its result stay on the
+/// main actor, so observing `finished` also observes the schedule continuation.
+@MainActor
+private final class AppSearchQueryGate {
     private let blockedQueries: Set<String>
     private var released: Set<String> = []
     private var entered: [String] = []
@@ -553,15 +578,13 @@ extension AppSearchServiceTests {
             throw CocoaError(.fileWriteNoPermission)
         }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let privateDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("SearchUIProof-\(UUID().uuidString)", isDirectory: true)
-        let database = MVZeppelinRoot(root: privateDirectory)
-        let index = SearchIndex(root: database)
+        let index = SearchIndex()
         let center = NotificationCenter()
         let gate = AppSearchPreparationGate()
-        let loading = AppSearchService(index: index, prepareIndex: { try await gate.wait() }, performSearch: { _ in [] }, notificationCenter: center)
-        let error = AppSearchService(index: index, prepareIndex: { throw AppSearchPreparationGate.Failure.unavailable }, performSearch: { _ in [] }, notificationCenter: center)
-        let empty = AppSearchService(index: index, performSearch: { _ in [] }, notificationCenter: center)
-        let results = AppSearchService(index: index, performSearch: { _ in Self.nativeProofGroups }, notificationCenter: center)
+        let loading = AppSearchService(index: index, prepareIndex: { try await gate.wait() }, performSearch: { _ in [] }, waitForDebounce: {}, notificationCenter: center)
+        let error = AppSearchService(index: index, prepareIndex: { throw AppSearchPreparationGate.Failure.unavailable }, performSearch: { _ in [] }, waitForDebounce: {}, notificationCenter: center)
+        let empty = AppSearchService(index: index, performSearch: { _ in [] }, waitForDebounce: {}, notificationCenter: center)
+        let results = AppSearchService(index: index, performSearch: { _ in Self.nativeProofGroups }, waitForDebounce: {}, notificationCenter: center)
         let services = [loading, error, empty, results]
         do {
             for service in services {
@@ -585,16 +608,12 @@ extension AppSearchServiceTests {
                 service.stop()
             }
             await gate.release()
-            await database.closeAll()
-            try? FileManager.default.removeItem(at: privateDirectory)
             throw error
         }
         for service in services {
             service.stop()
         }
         await gate.release()
-        await database.closeAll()
-        try? FileManager.default.removeItem(at: privateDirectory)
         print("Native search sidebar proof: \(output.path) (app-hosted fixtures, 260px, dark/light)")
     }
 
@@ -630,7 +649,9 @@ extension AppSearchServiceTests {
             window.close()
         }
         host.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(160))
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
         host.layoutSubtreeIfNeeded()
         host.displayIfNeeded()
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))

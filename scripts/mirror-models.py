@@ -10,6 +10,9 @@
     .../index.recursive.json                                — то же с ?recursive=1
 nginx отдаёт index.json или index.recursive.json по адресу tree/main/... (docs/MODEL_SOURCES.md).
 
+Файлы берутся с ревизии, закреплённой в манифесте приложения (ModelIntegrityManifest.swift,
+скрипт model-manifest.py), а лежат под `main`: приложение сверяет их с тем же манифестом.
+Скопируй манифест рядом со скриптом (или передай путь вторым аргументом).
 Каждый файл сверяется по размеру, файлы LFS — ещё и по sha256 из Hugging Face.
 Повторный запуск докачивает только новое или изменённое. Бесплатно: только скачивание с HF.
 """
@@ -17,6 +20,7 @@ nginx отдаёт index.json или index.recursive.json по адресу tree
 import hashlib
 import json
 import os
+import re
 import sys
 import urllib.request
 
@@ -99,7 +103,12 @@ def write_json(path, value):
     os.replace(path + ".tmp", path)
 
 
-def mirror_repo(root, repo, prefixes, source=None, revision="main"):
+def pinned_revisions(path):
+    text = open(path, encoding="utf-8").read()
+    return dict(re.findall(r'"([^"]+)": Manifest\(\s*revision: "([0-9a-f]{40})"', text))
+
+
+def mirror_repo(root, repo, prefixes, source=None, revision="main", stored="main"):
     source = source or repo
     tree = get_json(f"{HF}/api/models/{source}/tree/{revision}?recursive=1")
     files = [e for e in tree if e["type"] == "file" and wanted(e["path"], prefixes)]
@@ -115,10 +124,10 @@ def mirror_repo(root, repo, prefixes, source=None, revision="main"):
 
     downloaded = 0
     for entry in files:
-        if fetch(source, revision, entry, os.path.join(root, repo, "resolve", revision, entry["path"])):
+        if fetch(source, revision, entry, os.path.join(root, repo, "resolve", stored, entry["path"])):
             downloaded += 1
 
-    api = os.path.join(root, "api", "models", repo, "tree", revision)
+    api = os.path.join(root, "api", "models", repo, "tree", stored)
     for folder in [""] + sorted(keep_dirs):
         prefix = folder + "/" if folder else ""
         direct = [e for e in slim if e["path"].startswith(prefix) and "/" not in e["path"][len(prefix):]]
@@ -130,11 +139,16 @@ def mirror_repo(root, repo, prefixes, source=None, revision="main"):
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: mirror-models.py <папка зеркала>")
+    if len(sys.argv) not in (2, 3):
+        sys.exit("usage: mirror-models.py <папка зеркала> [ModelIntegrityManifest.swift]")
     root = os.path.abspath(sys.argv[1])
+    manifest = sys.argv[2] if len(sys.argv) == 3 else os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "ModelIntegrityManifest.swift")
+    revisions = pinned_revisions(manifest)
     for repo, prefixes in MIRROR.items():
-        mirror_repo(root, repo, prefixes)
+        if repo not in revisions:
+            sys.exit(f"{repo}: нет ревизии в {manifest}")
+        mirror_repo(root, repo, prefixes, revision=revisions[repo])
 
 
 if __name__ == "__main__":

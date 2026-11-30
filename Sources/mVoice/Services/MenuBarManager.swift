@@ -42,6 +42,14 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
 
     @Published var isRecording: Bool = false
 
+    /// Recording or still turning speech into text: updates wait until this is false.
+    var isDictationBusy: Bool { self.isRecording || self.isProcessingActive }
+
+    /// «Обновить до 1.1…» on top of the menu while a new version is waiting.
+    private var updateMenuItem: NSMenuItem?
+    private var updateMenuSeparator: NSMenuItem?
+    private var updaterObservation: AnyCancellable?
+
     /// One-shot navigation requests from the menu bar into the main window UI.
     /// The manager clears each generation after the front-most view has handled it.
     @Published var requestedNavigationDestination: MenuBarNavigationDestination? = nil
@@ -534,6 +542,24 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
 
         menu.removeAllItems()
 
+        let updateItem = NSMenuItem(title: "", action: #selector(performPendingUpdate), keyEquivalent: "")
+        updateItem.target = self
+        updateItem.isHidden = true
+        menu.addItem(updateItem)
+        self.updateMenuItem = updateItem
+        let updateSeparator = NSMenuItem.separator()
+        updateSeparator.isHidden = true
+        menu.addItem(updateSeparator)
+        self.updateMenuSeparator = updateSeparator
+        self.refreshUpdateMenuItem()
+        if self.updaterObservation == nil {
+            self.updaterObservation = MVUpdater.shared.objectWillChange
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in
+                    DispatchQueue.main.async { self?.refreshUpdateMenuItem() }
+                }
+        }
+
         // Одна короткая строка: клавиша записи или текущее состояние.
         self.statusMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         self.statusMenuItem?.isEnabled = false
@@ -604,8 +630,21 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         self.microphoneMenuItem?.isEnabled = true
     }
 
+    private func refreshUpdateMenuItem() {
+        let title = MVUpdater.shared.pendingActionTitle
+        self.updateMenuItem?.title = title ?? ""
+        self.updateMenuItem?.isHidden = title == nil
+        self.updateMenuSeparator?.isHidden = title == nil
+        MenuBarBlob.setBadge(title != nil)
+    }
+
+    @objc private func performPendingUpdate() {
+        MVUpdater.shared.performPendingAction()
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
         if menu === self.menu {
+            self.refreshUpdateMenuItem()
             AnalyticsService.shared.recordAppActivity()
             self.updateMenuItemsText()
             self.refreshMicrophoneMenu()

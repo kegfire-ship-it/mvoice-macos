@@ -43,11 +43,19 @@
 	<string>mVoice uses screen access to capture a screenshot of the region you select.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>mVoice uses on-device speech recognition to transcribe your voice.</string>
+	<key>SUAllowsAutomaticUpdates</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>
 	<string>https://maxkegfire.com/mvoice/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>0n3jsTHC4nmtvZQQcckcNr9Wj4iGoV8llAxTiIS5xtU=</string>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 </dict>
 </plist>

@@ -31,6 +31,14 @@ enum MenuBarBlob {
         view?.isHidden = hidden
     }
 
+    /// Small violet dot top right: a new mVoice version is waiting.
+    fileprivate static var badge = false
+    static func setBadge(_ shown: Bool) {
+        guard shown != badge else { return }
+        badge = shown
+        view?.needsDisplay = true
+    }
+
     static func setPhase(_ p: Phase) {
         guard p != phase else { return }
         phase = p
@@ -130,6 +138,10 @@ final class MenuBarBlobView: NSView {
                 let c = CGPoint(x: 8 - r * 0.24, y: 8 - r * 0.32)
                 ctx.drawRadialGradient(g, startCenter: c, startRadius: 0, endCenter: c, endRadius: r * 1.5, options: [.drawsAfterEndLocation])
             }
+        }
+        if MenuBarBlob.badge {
+            ctx.setFillColor(NSColor.mvViolet.cgColor)
+            ctx.fillEllipse(in: CGRect(x: 11.6, y: 1.2, width: 4.6, height: 4.6))
         }
         ctx.restoreGState()
     }

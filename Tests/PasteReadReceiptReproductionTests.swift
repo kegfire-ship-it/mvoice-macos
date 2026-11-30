@@ -21,8 +21,9 @@ enum PasteReadReceiptReproductionTests {
         await self.testDelayedConsumerGetsDictation()
         FileHandle.standardOutput.write(Data("RUN: testNormalReadRestoresOriginal\n".utf8))
         await self.testNormalReadRestoresOriginal()
-        FileHandle.standardOutput.write(Data("RUN: testTimeoutRetainsTextAndReleasesQueue\n".utf8))
-        await self.testTimeoutRetainsTextAndReleasesQueue()
+        FileHandle.standardOutput.write(Data("RUN: testTimeoutHonorsClipboardSettingAndReleasesQueue\n".utf8))
+        await self.testTimeoutHonorsClipboardSettingAndReleasesQueue(keepTranscript: false)
+        await self.testTimeoutHonorsClipboardSettingAndReleasesQueue(keepTranscript: true)
         FileHandle.standardOutput.write(Data("RUN: testExternalCopyWins\n".utf8))
         await self.testExternalCopyWins(afterRead: false)
         FileHandle.standardOutput.write(Data("RUN: testExternalCopyWins\n".utf8))
@@ -38,7 +39,7 @@ enum PasteReadReceiptReproductionTests {
         FileHandle.standardOutput.write(Data("RUN: testReadReceiptKeepsItsOriginalPipeline\n".utf8))
         await self.testReadReceiptKeepsItsOriginalPipeline()
         await self.testRecoveryTimeoutEvidence()
-        print("PASS: 13 paste receipt cases; no real keys or system clipboard used")
+        print("PASS: 14 paste receipt cases; no real keys or system clipboard used")
     }
 
     static func testRecoveryTimeoutEvidence() async {
@@ -69,7 +70,7 @@ enum PasteReadReceiptReproductionTests {
             await self.waitUntil { manager.ownershipCheckCount == 1 }
             self.expect(timeouts == (scenario == 0 ? 1 : 0), "Only an owned, unread, valid delivery reports timeout evidence (scenario \(scenario), callbacks \(timeouts))")
             self.expect(poster.count == 1, "Recovery evidence never posts a second paste")
-            if scenario == 0 { self.expect(board.string(forType: .string) == "recover me") }
+            if scenario == 0 { self.expect(board.pasteboardItems?.isEmpty ?? true, "Timeout must clear an originally empty clipboard") }
             if scenario == 2 { self.expect(board.string(forType: .string) == "newer external copy") }
             board.releaseGlobally()
         }
@@ -155,25 +156,28 @@ enum PasteReadReceiptReproductionTests {
         print("PASS: normal read restores the original clipboard")
     }
 
-    static func testTimeoutRetainsTextAndReleasesQueue() async {
+    static func testTimeoutHonorsClipboardSettingAndReleasesQueue(keepTranscript: Bool) async {
         let board = self.board()
         defer { board.releaseGlobally() }
         let manager = SystemPasteboardManager(pasteboard: board)
         self.expect(manager.writeIntentionalText("original"))
         let poster = ReceiptTestPoster()
         let coordinator = PasteDeliveryCoordinator(pasteboard: manager, commandPoster: poster, settlementDelayNanoseconds: 20_000_000, readTimeoutNanoseconds: 60_000_000)
-        _ = await coordinator.deliver("late first", preserveTranscriptOnClipboard: false)
+        _ = await coordinator.deliver("late first", preserveTranscriptOnClipboard: keepTranscript)
         let revision = board.changeCount
         await self.waitUntil { board.changeCount != revision }
-        self.expect(board.string(forType: .string) == "late first", "Timeout must not expose unrelated clipboard content to a late Cmd+V")
-        self.expect(board.types?.contains(.init("org.nspasteboard.TransientType")) == false)
+        let expected = keepTranscript ? "late first" : "original"
+        self.expect(board.string(forType: .string) == expected)
+        if keepTranscript {
+            self.expect(board.types?.contains(.init("org.nspasteboard.TransientType")) == false)
+        }
         _ = await coordinator.deliver("second", preserveTranscriptOnClipboard: false)
         let nextRevision = board.changeCount
         self.expect(board.string(forType: .string) == "second")
         await self.waitUntil { board.changeCount != nextRevision }
-        self.expect(board.string(forType: .string) == "late first")
+        self.expect(board.string(forType: .string) == expected)
         self.expect(poster.count == 2)
-        print("PASS: timeout retains plain text and releases the queue for the next delivery")
+        print("PASS: timeout honors keepTranscript=\(keepTranscript) and releases the queue")
     }
 
     static func testExternalCopyWins(afterRead: Bool) async {

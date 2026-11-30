@@ -545,10 +545,12 @@ extension VoiceEngineSettingsView {
             .onTapGesture {
                 withAnimation(Self.mvSpring) { self.mvShowsAddModels.toggle() }
             }
+            #if DEBUG
             .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.kegfire.mvoice.dev.toggleAddModels"))) { note in
                 guard UserDefaults.standard.bool(forKey: "MVoiceDebugRemoteToggleEnabled"), AppSlot.acceptsDebugNotification(note) else { return }
                 withAnimation(Self.mvSpring) { self.mvShowsAddModels.toggle() }
             }
+            #endif
 
             if self.mvShowsAddModels {
                 let addable = SettingsStore.SpeechModel.mVoiceAddableModels

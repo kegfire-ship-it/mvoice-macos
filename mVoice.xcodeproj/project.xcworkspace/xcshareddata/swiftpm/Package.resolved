@@ -1,5 +1,5 @@
 {
-  "originHash" : "158bcfe9af6d4319b409bbf6c397f8f97cc7a00fa38aec63964d51c7428367cd",
+  "originHash" : "1b612a0c5eaa8015ce7dd616eb1b53c7141ccb27ac642e2c9dea0cbd08773178",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -15,8 +15,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ejbills/mediaremote-adapter",
       "state" : {
-        "branch" : "master",
-        "revision" : "78aae86c03adab11a7b352211cc82381737cf854"
+        "revision" : "7d5b6cc99b933ae2a2378d11ee9798acf6b69009"
       }
     },
     {
@@ -42,8 +41,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-collections.git",
       "state" : {
-        "revision" : "88754449ab766a739610b660e117762115fabc9c",
-        "version" : "1.7.6"
+        "revision" : "1fafba0208bc3daf47ecd707fc41d2f40c4337e7",
+        "version" : "1.7.7"
       }
     },
     {
@@ -89,15 +88,6 @@
       "state" : {
         "revision" : "6447536015f3d600f3d65323b10976103b337ca7",
         "version" : "0.13.0"
-      }
-    },
-    {
-      "identity" : "zeppelin-embed",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/zepdb/zeppelin-embed.git",
-      "state" : {
-        "revision" : "69b488e3a697ae22ebe2115c69ce2989b505dfe2",
-        "version" : "0.4.1"
       }
     }
   ],

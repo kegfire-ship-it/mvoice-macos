@@ -355,16 +355,14 @@ final class SystemPasteboardManager: PasteboardManaging {
     }
 
     func restore(_ snapshot: PasteboardSnapshot) -> Bool {
-        self.restore(snapshot, ifUnchangedSince: nil)
-    }
-
-    private func restore(_ snapshot: PasteboardSnapshot, ifUnchangedSince changeCount: Int?) -> Bool {
         guard !snapshot.items.isEmpty else {
-            // Every representation was too large to keep; leave the transcript
-            // on the clipboard rather than clearing it.
             self.log("clipboard_restore_skipped reason=nothing_captured")
             return true
         }
+        return self.restore(snapshot, ifUnchangedSince: nil)
+    }
+
+    private func restore(_ snapshot: PasteboardSnapshot, ifUnchangedSince changeCount: Int?) -> Bool {
         var items: [NSPasteboardItem] = []
         for snapshotItem in snapshot.items {
             let item = NSPasteboardItem()
@@ -923,10 +921,7 @@ final class PasteDeliveryCoordinator {
 
         if readTimedOut, lease.isOutputValid() { lease.onReadTimeout?() }
         let restoreStartedAt = ProcessInfo.processInfo.systemUptime
-        // A late Cmd+V can still be queued in the target. Restoring the old
-        // clipboard now would paste unrelated content. Materialize the promised
-        // text and release the slot; a timeout alone does not prove failure.
-        if lease.shouldKeepTranscript || readTimedOut, lease.isOutputValid() {
+        if lease.shouldKeepTranscript, lease.isOutputValid() {
             let didWrite = self.writeBackup(lease.text)
             if readTimedOut {
                 DebugLogger.shared.info("PASTE_READ_TIMEOUT generation=\(generation) transcriptRetained=\(didWrite)", source: "TypingService")
@@ -935,6 +930,9 @@ final class PasteDeliveryCoordinator {
         } else {
             let didRestore = self.pasteboard.restoreTemporarySnapshot(lease.originalSnapshot, sessionID: sessionID, expectedText: lease.text)
             if didRestore { self.lastWrittenChangeCount = self.pasteboard.changeCount }
+            if readTimedOut {
+                DebugLogger.shared.info("PASTE_READ_TIMEOUT generation=\(generation) clipboardRestored=\(didRestore)", source: "TypingService")
+            }
             self.log("restore_completed generation=\(generation) success=\(didRestore) elapsedMs=\((ProcessInfo.processInfo.systemUptime - restoreStartedAt) * 1000)")
         }
     }

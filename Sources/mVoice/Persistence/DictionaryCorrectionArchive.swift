@@ -95,7 +95,8 @@ actor DictionaryCorrectionArchive {
         self.maximumExamples = maximumExamples
     }
 
-    func saveAccepted(_ example: DictionaryCorrectionExample, now: Date = Date()) throws {
+    @discardableResult
+    func saveAccepted(_ example: DictionaryCorrectionExample, now: Date = Date()) throws -> UUID? {
         let fm = FileManager.default
         try fm.createDirectory(
             at: self.directory,
@@ -106,7 +107,7 @@ actor DictionaryCorrectionArchive {
             throw ArchiveError.unsafeDirectory
         }
         let final = self.directory.appendingPathComponent(example.id.uuidString, isDirectory: true)
-        if fm.fileExists(atPath: final.path) { return }
+        if fm.fileExists(atPath: final.path) { return nil }
         let items = try fm.contentsOfDirectory(at: self.directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         let exampleCount = items.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }.count
         guard exampleCount < self.maximumExamples else { throw ArchiveError.capacityReached }
@@ -179,6 +180,21 @@ actor DictionaryCorrectionArchive {
         }
         // Publish only complete audio/text pairs. History cleanup never owns this folder.
         try fm.moveItem(at: staging, to: final)
+        return example.id
+    }
+
+    func remove(id: UUID) throws {
+        let fm = FileManager.default
+        let example = self.directory.appendingPathComponent(id.uuidString, isDirectory: true)
+        guard fm.fileExists(atPath: example.path) else { return }
+        guard try self.directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw ArchiveError.unsafeDirectory
+        }
+        let values = try example.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else {
+            throw ArchiveError.unsafeDirectory
+        }
+        try fm.removeItem(at: example)
     }
 
     private static func writeAudio(_ samples: [Float], to url: URL) throws {

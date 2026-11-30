@@ -327,6 +327,16 @@
         }
       }
     },
+    "%@ из %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ of %2$@"
+          }
+        }
+      }
+    },
     "%@, %@": {
       "localizations": {
         "en": {
@@ -3143,6 +3153,22 @@
         }
       }
     },
+    "On-device speech recognition is unavailable for the selected language.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device speech recognition is unavailable for the selected language."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Локальное распознавание речи недоступно для выбранного языка."
+          }
+        }
+      }
+    },
     "Oops, text wasn't inserted": {
       "localizations": {
         "en": {
@@ -4871,6 +4897,16 @@
         }
       }
     },
+    "mVoice %@, проверено только что": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice %@, checked just now"
+          }
+        }
+      }
+    },
     "mVoice автоматически исправляет эти слова и фразы.": {
       "localizations": {
         "en": {
@@ -4907,6 +4943,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "mVoice lives here, in the menu bar at the top: open settings and history from here."
+          }
+        }
+      }
+    },
+    "mVoice закроется и сразу откроется снова. Настройки, словарь и история останутся на месте.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice will close and open again right away. Your settings, dictionary and history stay as they are."
           }
         }
       }
@@ -4957,6 +5003,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "mVoice tries microphones from top to bottom. Drag to reorder them; unavailable microphones keep their place."
+          }
+        }
+      }
+    },
+    "mVoice сейчас перезапустится": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice is about to restart"
           }
         }
       }
@@ -5097,6 +5153,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Да"
+          }
+        }
+      }
+    },
+    "update.install": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновить"
+          }
+        }
+      }
+    },
+    "update.skip": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip This Version"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пропустить"
           }
         }
       }
@@ -5523,6 +5611,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Version %@ (%@)"
+          }
+        }
+      }
+    },
+    "Версия %@ готова": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version %@ is ready"
+          }
+        }
+      }
+    },
+    "Версия %@ скачана и установится при перезапуске": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version %@ is downloaded and installs on restart"
           }
         }
       }
@@ -6257,6 +6365,16 @@
         }
       }
     },
+    "Диктовка начинается быстрее, без задержки на первом слове": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictation starts faster, with no lag on the first word"
+          }
+        }
+      }
+    },
     "Диктовка — fn, скриншот — ⌘⇧2 и кнопка мыши": {
       "localizations": {
         "en": {
@@ -6467,6 +6585,16 @@
         }
       }
     },
+    "Договорите спокойно: текст вставится, а через пару секунд mVoice обновится.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take your time: the text will be inserted, and a few seconds later mVoice will update."
+          }
+        }
+      }
+    },
     "Доступ к микрофону": {
       "localizations": {
         "en": {
@@ -6527,12 +6655,32 @@
         }
       }
     },
+    "Доступна версия %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version %@ is available"
+          }
+        }
+      }
+    },
     "Если выключено, при входе mVoice тихо запускается в строке меню. Если открыть приложение самому, окно появится всегда.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "When off, mVoice starts quietly in the menu bar at login. Opening the app yourself always shows its window."
+          }
+        }
+      }
+    },
+    "Если что-то работает не так, напишите мне: «Отправить отзыв» в настройках.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If something doesn't work right, tell me: Send Feedback in Settings."
           }
         }
       }
@@ -6659,6 +6807,16 @@
         }
       }
     },
+    "Загружаю mVoice %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading mVoice %@"
+          }
+        }
+      }
+    },
     "Загружено своих слов: %lld.": {
       "localizations": {
         "en": {
@@ -6675,6 +6833,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saved variants loaded: %lld."
+          }
+        }
+      }
+    },
+    "Загрузка прервалась": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The download stopped"
           }
         }
       }
@@ -7059,6 +7227,16 @@
         }
       }
     },
+    "Идёт запись голоса": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording voice"
+          }
+        }
+      }
+    },
     "Изменить": {
       "localizations": {
         "en": {
@@ -7195,6 +7373,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Use with care"
+          }
+        }
+      }
+    },
+    "Исправлена вставка в Telegram": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fixed pasting into Telegram"
           }
         }
       }
@@ -7941,6 +8129,16 @@
         }
       }
     },
+    "Можно скрыть эту карточку и работать дальше. Диктовка работает, пока идёт загрузка.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can hide this card and keep working. Dictation works while the update downloads."
+          }
+        }
+      }
+    },
     "Мой словарь": {
       "localizations": {
         "en": {
@@ -8321,12 +8519,42 @@
         }
       }
     },
+    "Не перезапускать": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don't Restart"
+          }
+        }
+      }
+    },
     "Не получилось": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Couldn’t complete"
+          }
+        }
+      }
+    },
+    "Не получилось обновить": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update"
+          }
+        }
+      }
+    },
+    "Не получилось проверить обновления. mVoice работает как раньше, я попробую ещё раз позже.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't check for updates. mVoice keeps working as before, and I'll try again later."
           }
         }
       }
@@ -8611,6 +8839,16 @@
         }
       }
     },
+    "Нет связи с сервером": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't reach the server"
+          }
+        }
+      }
+    },
     "Нет сохранённого аудио для экспорта.": {
       "localizations": {
         "en": {
@@ -8691,12 +8929,32 @@
         }
       }
     },
+    "Ничего не установлено, mVoice работает как раньше. Можно повторить сейчас или я попробую сам при следующей проверке.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was installed, and mVoice works as before. You can retry now, or I'll try again at the next check."
+          }
+        }
+      }
+    },
     "Новая": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "New"
+          }
+        }
+      }
+    },
+    "Новая версия скачивается в фоне и ставится при выходе из mVoice или выключении Mac. Диктовку не прерывает": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New versions download in the background and install when you quit mVoice or shut down the Mac. Dictation is never interrupted"
           }
         }
       }
@@ -8797,6 +9055,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Refresh"
+          }
+        }
+      }
+    },
+    "Обновить mVoice можно, только когда он лежит в папке «Программы». Перетащите его туда и откройте снова.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice can only update itself from the Applications folder. Drag it there and open it again."
+          }
+        }
+      }
+    },
+    "Обновить до %@…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update to %@…"
+          }
+        }
+      }
+    },
+    "Обновление не прошло проверку": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The update failed verification"
           }
         }
       }
@@ -8917,6 +9205,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "One keyword for formatting commands, punctuation, and symbols."
+          }
+        }
+      }
+    },
+    "Ок": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
           }
         }
       }
@@ -9351,6 +9649,16 @@
         }
       }
     },
+    "Перезапуск займёт пару секунд": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restarting takes a couple of seconds"
+          }
+        }
+      }
+    },
     "Перезапустите mVoice, чтобы сменить язык.": {
       "localizations": {
         "en": {
@@ -9371,6 +9679,26 @@
         }
       }
     },
+    "Перезапустить и обновить до %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart to Update to %@"
+          }
+        }
+      }
+    },
+    "Перезапущу после записи": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I'll restart after you finish"
+          }
+        }
+      }
+    },
     "Переключение окон": {
       "localizations": {
         "en": {
@@ -9387,6 +9715,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Switch Apps"
+          }
+        }
+      }
+    },
+    "Перенесите mVoice в «Программы»": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move mVoice to Applications"
           }
         }
       }
@@ -9557,6 +9895,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Connect a microphone or a headset with a mic"
+          }
+        }
+      }
+    },
+    "Подпись файла не совпала, поэтому я ничего не установил. Свежую версию можно скачать с сайта.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file's signature didn't match, so I installed nothing. You can download the latest version from the website."
           }
         }
       }
@@ -9961,6 +10309,16 @@
         }
       }
     },
+    "При выходе": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When I Quit"
+          }
+        }
+      }
+    },
     "Привет! Это мой голос.": {
       "localizations": {
         "en": {
@@ -10141,6 +10499,26 @@
         }
       }
     },
+    "Проверяю обновления…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking for updates…"
+          }
+        }
+      }
+    },
+    "Проверяю подпись…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the signature…"
+          }
+        }
+      }
+    },
     "Проверяю скачанные модели…": {
       "localizations": {
         "en": {
@@ -10287,6 +10665,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Check daily; install a new version with one click"
+          }
+        }
+      }
+    },
+    "Раз в день. Если автоустановка выключена, mVoice спросит, ставить ли новую версию": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once a day. If automatic install is off, mVoice asks before installing a new version"
           }
         }
       }
@@ -10621,6 +11009,16 @@
         }
       }
     },
+    "Сейчас идёт диктовка": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You are dictating right now"
+          }
+        }
+      }
+    },
     "Сервер не принял отзыв (код %lld).": {
       "localizations": {
         "en": {
@@ -10777,6 +11175,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Download"
+          }
+        }
+      }
+    },
+    "Скачать с сайта": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download from Website"
           }
         }
       }
@@ -11047,6 +11455,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dictionary imported"
+          }
+        }
+      }
+    },
+    "Словарь понимает имена с заглавной буквы": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The dictionary understands capitalized names"
           }
         }
       }
@@ -11831,6 +12249,36 @@
         }
       }
     },
+    "У вас %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have %@"
+          }
+        }
+      }
+    },
+    "У вас %@ · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have %1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "У вас последняя версия": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have the latest version"
+          }
+        }
+      }
+    },
     "Убрать": {
       "localizations": {
         "en": {
@@ -12253,6 +12701,26 @@
         }
       }
     },
+    "Устанавливать автоматически": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install updates automatically"
+          }
+        }
+      }
+    },
+    "Устанавливаю обновление…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installing the update…"
+          }
+        }
+      }
+    },
     "Учтено": {
       "localizations": {
         "en": {
@@ -12431,6 +12899,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "What mVoice will type."
+          }
+        }
+      }
+    },
+    "Что нового в mVoice %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What's new in mVoice %@"
           }
         }
       }
@@ -12987,6 +13465,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "⚠️ Requires at least 8 GB of memory. May be unstable on some Macs."
+          }
+        }
+      }
+    },
+    "Скачанная модель не прошла проверку подлинности и удалена. Попробуйте позже.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The downloaded model failed its authenticity check and was deleted. Please try again later."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скачанная модель не прошла проверку подлинности и удалена. Попробуйте позже."
+          }
+        }
+      }
+    },
+    "Эту модель нельзя проверить в текущей версии mVoice, поэтому она не скачивается. Обновите приложение.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This model can't be verified in this version of mVoice, so it won't be downloaded. Please update the app."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эту модель нельзя проверить в текущей версии mVoice, поэтому она не скачивается. Обновите приложение."
           }
         }
       }

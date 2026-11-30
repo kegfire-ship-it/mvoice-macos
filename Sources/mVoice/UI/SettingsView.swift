@@ -2589,20 +2589,43 @@ private extension SettingsView {
                                 .foregroundStyle(self.settingsSecondaryText)
                         }
                         Spacer()
-                        Button("Проверить обновления…") {
-                            self.updater.checkForUpdates()
+                        if let pending = self.updater.pendingActionTitle {
+                            Button(pending) {
+                                self.updater.performPendingAction()
+                            }
+                            .mvGlassAction(prominent: true, tone: Color(nsColor: .mvViolet))
+                            .focusEffectDisabled()
+                        } else {
+                            Button("Проверить обновления…") {
+                                self.updater.checkForUpdates()
+                            }
+                            .mvOutlinedButton()
+                            .focusEffectDisabled()
+                            .disabled(!self.updater.canCheckForUpdates)
                         }
-                        .mvOutlinedButton()
-                        .focusEffectDisabled()
-                        .disabled(!self.updater.canCheckForUpdates)
                     }
                     Divider().opacity(0.2)
                     self.settingsToggleRow(
+                        title: String(localized: "Устанавливать автоматически"),
+                        description: String(localized: "Новая версия скачивается в фоне и ставится при выходе из mVoice или выключении Mac. Диктовку не прерывает"),
+                        isOn: Binding(
+                            get: { self.updater.automaticallyInstallsUpdates },
+                            set: { value in
+                                self.updater.automaticallyInstallsUpdates = value
+                                if value { self.updater.automaticallyChecksForUpdates = true }
+                            }
+                        )
+                    )
+                    Divider().opacity(0.2)
+                    self.settingsToggleRow(
                         title: String(localized: "Проверять автоматически"),
-                        description: String(localized: "Раз в день, новая версия ставится в один клик"),
+                        description: String(localized: "Раз в день. Если автоустановка выключена, mVoice спросит, ставить ли новую версию"),
                         isOn: Binding(
                             get: { self.updater.automaticallyChecksForUpdates },
-                            set: { self.updater.automaticallyChecksForUpdates = $0 }
+                            set: { value in
+                                self.updater.automaticallyChecksForUpdates = value
+                                if !value { self.updater.automaticallyInstallsUpdates = false }
+                            }
                         )
                     )
                 }
@@ -2613,6 +2636,11 @@ private extension SettingsView {
     }
 
     var lastUpdateCheckText: String {
+        if let info = self.updater.pendingUpdate {
+            return self.updater.pendingIsDownloaded
+                ? String(localized: "Версия \(info.version) скачана и установится при перезапуске")
+                : String(localized: "Доступна версия \(info.version)")
+        }
         guard let date = self.updater.lastUpdateCheckDate else { return String(localized: "Ещё не проверяли") }
         return String(localized: "Проверено \(date.formatted(.dateTime.day().month(.wide).hour().minute().locale(AppLanguage.current.locale)))")
     }

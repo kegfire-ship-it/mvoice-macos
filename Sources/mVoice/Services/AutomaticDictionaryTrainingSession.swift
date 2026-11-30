@@ -31,12 +31,13 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
     @Published private(set) var archiveWarning: String?
     @Published private(set) var isAutomaticCaptureEnabled = false
 
+    private(set) var archivedExampleID: UUID?
     var onInteraction: (() -> Void)?
     var onSuccess: (() -> Void)?
 
     private let asr: ASRService
     private let audioLearning: DictionaryAudioLearningService
-    private let archiveExample: @Sendable (DictionaryCorrectionExample) async throws -> Void
+    private let archiveExample: @Sendable (DictionaryCorrectionExample) async throws -> UUID?
     private var stopRequestedDuringStart = false
     private var didStartAudioCapture = false
     private var discardCurrentCapture = false
@@ -54,7 +55,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         candidate: AutomaticDictionaryCorrectionCandidate,
         asr: ASRService,
         audioLearning: DictionaryAudioLearningService = .shared,
-        archiveExample: @escaping @Sendable (DictionaryCorrectionExample) async throws -> Void = {
+        archiveExample: @escaping @Sendable (DictionaryCorrectionExample) async throws -> UUID? = {
             try await DictionaryCorrectionArchive.shared.saveAccepted($0)
         }
     ) {
@@ -487,9 +488,10 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         let archive = self.archiveExample
         // Acceptance already saved the dictionary text. Finish its archive even if the prompt closes.
         Task(priority: .utility) { [weak self] in
+            var archivedID: UUID?
             var warning: String?
             do {
-                try await archive(example)
+                archivedID = try await archive(example)
             } catch DictionaryCorrectionArchive.ArchiveError.capacityReached {
                 warning = "Audio collection is paused: the local archive is full."
             } catch {
@@ -497,6 +499,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
             }
             if let warning { DebugLogger.shared.warning(warning, source: "DictionaryCorrectionArchive") }
             guard let self, !self.isCancelled else { return }
+            self.archivedExampleID = archivedID
             self.capturePhase = .idle
             self.archiveWarning = warning
             self.completeSave()

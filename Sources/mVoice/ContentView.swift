@@ -289,7 +289,11 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .appNavigationRequested)) { _ in
                 self.handlePendingAppNavigation()
             }
-            .onAppear { ReadyTipPresenter.shared.showIfForced(self.menuBarManager) }
+            .onAppear {
+                ReadyTipPresenter.shared.showIfForced(self.menuBarManager)
+                MVUpdater.shared.attach(self.menuBarManager)
+            }
+            #if DEBUG
             // Local UI diagnostics, same defaults gate as GlobalHotkeyManager+DebugTrigger.
             .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.kegfire.mvoice.dev.toggleSidebar"))) { note in
                 guard UserDefaults.standard.bool(forKey: "MVoiceDebugRemoteToggleEnabled"), AppSlot.acceptsDebugNotification(note) else { return }
@@ -332,6 +336,7 @@ struct ContentView: View {
                     }
                 }
             }
+            #endif
             .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
                 self.reloadSettingsStateAfterBackupRestore()
             }
@@ -2816,7 +2821,9 @@ struct ContentView: View {
                 self.handleShortcutCaptureEvent($0)
             }
         )
+        #if DEBUG
         self.hotkeyManager?.registerDebugToggleTriggerIfEnabled()
+        #endif
 
         self.hotkeyManagerInitialized = self.hotkeyManager?.validateEventTapHealth() ?? false
 

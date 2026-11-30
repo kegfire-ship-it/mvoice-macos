@@ -11,7 +11,6 @@ let package = Package(
     dependencies: [
         .package(path: "Vendor/MVoiceAudio"),
         .package(path: "Vendor/transcribe-cpp-swift"),
-        .package(url: "https://github.com/zepdb/zeppelin-embed.git", exact: "0.4.1"),
     ],
     targets: [
         .target(
@@ -27,7 +26,6 @@ let package = Package(
                 "CoreAudioCaptureSupport",
                 "MVoiceAudio",
                 .product(name: "TranscribeCpp", package: "transcribe-cpp-swift"),
-                .product(name: "ZeppelinEmbed", package: "zeppelin-embed"),
             ],
             resources: [
             ],

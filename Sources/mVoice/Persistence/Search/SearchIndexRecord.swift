@@ -1,8 +1,7 @@
 import Foundation
 
-/// The kinds of content the sidebar search indexes in Zeppelin. Each is one
-/// record-only namespace, so results are grouped by kind rather than ranked across
-/// kinds: BM25 scores from different namespaces are not comparable.
+/// The kinds of content indexed by sidebar search. Each kind has an independent
+/// in-memory index and its own BM25 ranking.
 nonisolated enum SearchIndexKind: String, CaseIterable, Sendable {
     case history = "search-history"
 }
@@ -12,9 +11,8 @@ nonisolated enum SearchIndexKind: String, CaseIterable, Sendable {
 /// store directly.
 nonisolated struct SearchIndexRecord: Sendable, Equatable {
     let id: UUID
-    /// Compared with what the namespace holds. A higher value re-indexes the row.
-    /// Rows whose text never changes use 1; chats use their update time, and history
-    /// entries the revision a restore bumped.
+    /// A higher revision re-indexes the row. History entries start at 1 and a
+    /// restore can advance the revision.
     let revision: UInt64
     let timestamp: Date
     let text: String

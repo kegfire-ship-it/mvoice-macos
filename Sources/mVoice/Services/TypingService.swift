@@ -551,8 +551,9 @@ final class TypingService {
 
         let usesClipboard = mode == .reliablePaste ||
             self.ghosttyTargetPID(preferredTargetPID: preferredTargetPID) != nil
-        // The read-back baseline costs an AX value read; only the clipboard
-        // paths verify, so the direct path skips it.
+        // The read-back baseline costs an AX value read. Direct typing needs it
+        // too: CGEvents posted to an app without a focused field report success
+        // while the text is lost, and only the read-back can offer the card.
         let evidence = PasteRecoveryEvidence { recovery in
             guard verifiesLanding else { return }
             guard isOutputValid(), SettingsStore.shared.showPasteCheckAlerts else {
@@ -566,7 +567,7 @@ final class TypingService {
                 "unverified": recovery == .unverified,
             ])
         }
-        var verificationBefore = usesClipboard ? await PasteVerifier.captureForDelivery() : nil
+        var verificationBefore = verifiesLanding ? await PasteVerifier.captureForDelivery() : nil
         guard isOutputValid() else { return .cancelled }
         let result: TextDeliveryResult
         let deliveryPath: AnalyticsInsertionPath
@@ -586,7 +587,7 @@ final class TypingService {
             result = .commandPosted
         } else {
             deliveryPath = .clipboardFallback
-            verificationBefore = await PasteVerifier.captureForDelivery()
+            if verifiesLanding { verificationBefore = await PasteVerifier.captureForDelivery() }
             self.log("[TypingService] Direct insertion failed; using non-blocking clipboard fallback")
             result = await PasteDeliveryCoordinator.shared.deliver(
                 text,
@@ -610,10 +611,22 @@ final class TypingService {
             toggleStopRequestedAt: toggleStopRequestedAt,
             completedAt: completedAt
         )
-        if verifiesLanding, result == .commandPosted, deliveryPath != .direct, let verificationBefore {
-            self.verifyPasteLanded(text, before: verificationBefore, postedAt: completedAt, evidence: evidence)
-        } else if verifiesLanding, result == .commandPosted, deliveryPath != .direct {
-            DebugLogger.shared.info("PASTE_VERIFY unknown reason=baseline_unavailable \(focusDiagnostic)", source: "TypingService")
+        switch PasteVerifier.landingCheck(
+            verifiesLanding: verifiesLanding,
+            dispatched: result == .commandPosted,
+            hasBaseline: verificationBefore != nil
+        ) {
+        case .skip:
+            break
+        case .readBack:
+            guard let verificationBefore else { break }
+            self.verifyPasteLanded(text, before: verificationBefore, postedAt: completedAt, path: deliveryPath, evidence: evidence)
+        case .unverifiedWithoutBaseline:
+            DebugLogger.shared.info(
+                "PASTE_VERIFY unknown reason=baseline_unavailable path=\(deliveryPath.rawValue) " +
+                    "target=\(targetAssessment.logDescription) \(focusDiagnostic)",
+                source: "TypingService"
+            )
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(PasteVerifier.totalDecisionDelay * 1_000_000_000))
                 guard !Task.isCancelled else { return }
@@ -753,7 +766,13 @@ final class TypingService {
 
     /// Bounded off-main read-back always records diagnostics. The preference-controlled card
     /// remains separate, so turning alerts off cannot hide evidence of a miss.
-    private func verifyPasteLanded(_ text: String, before: PasteVerifier.Snapshot, postedAt: TimeInterval, evidence: PasteRecoveryEvidence) {
+    private func verifyPasteLanded(
+        _ text: String,
+        before: PasteVerifier.Snapshot,
+        postedAt: TimeInterval,
+        path: AnalyticsInsertionPath,
+        evidence: PasteRecoveryEvidence
+    ) {
         let pipelineID = DebugLogger.pipelineID
         Task.detached(priority: .utility) {
             await DebugLogger.$pipelineID.withValue(pipelineID) {
@@ -767,7 +786,7 @@ final class TypingService {
                 }
                 let app = NSRunningApplication(processIdentifier: before.pid)?.bundleIdentifier ?? "pid\(before.pid)"
                 DebugLogger.shared.info(
-                    "PASTE_VERIFY \(verdict.logDescription) app=\(app) before[\(before.summary)] " +
+                    "PASTE_VERIFY \(verdict.logDescription) path=\(path.rawValue) app=\(app) before[\(before.summary)] " +
                         "elapsedMs=\(Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000).rounded()))",
                     source: "TypingService"
                 )

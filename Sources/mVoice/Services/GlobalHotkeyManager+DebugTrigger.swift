@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 // MARK: - Local diagnostics trigger
@@ -66,9 +67,7 @@ extension GlobalHotkeyManager {
             // Optional object: choice / success / add / undo / hold / test (throwaway word) / hide.
             let screen = AppSlot.debugPayload(note) ?? "choice"
             Task { @MainActor in
-                #if DEBUG
                 DictionaryCorrectionOverlayController.shared.debugShow(screen: screen)
-                #endif
             }
         }
         DistributedNotificationCenter.default().addObserver(
@@ -80,9 +79,7 @@ extension GlobalHotkeyManager {
             // Optional object: insert (default) / fail — a simulated dictation on the recording overlay.
             let mode = AppSlot.debugPayload(note) ?? "insert"
             Task { @MainActor in
-                #if DEBUG
                 RecordingCardDebugDemo.run(mode)
-                #endif
             }
         }
         DistributedNotificationCenter.default().addObserver(
@@ -94,11 +91,10 @@ extension GlobalHotkeyManager {
             // Object: 0 (drop) / 1 (card) / close — the Главная hint without a real mouse.
             let index = AppSlot.debugPayload(note).flatMap(Int.init)
             Task { @MainActor in
-                #if DEBUG
                 NotificationCenter.default.post(name: RecordingStyleHintState.debugHover, object: index)
-                #endif
             }
         }
         DebugLogger.shared.info("Debug toggle trigger enabled", source: "GlobalHotkeyManager")
     }
 }
+#endif

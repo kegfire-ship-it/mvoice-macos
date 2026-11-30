@@ -121,6 +121,18 @@ enum PasteVerifier {
         return unsafeBitCast(value, to: AXUIElement.self)
     }
 
+    enum LandingCheck: Equatable { case skip, readBack, unverifiedWithoutBaseline }
+
+    /// What happens after a delivery was dispatched. Every path is checked:
+    /// Cmd+V and direct typing (CGEvent / AX) alike, because direct typing to a
+    /// window without a focused field "succeeds" while the text goes nowhere.
+    /// Without a readable baseline nothing proves the text landed, so the
+    /// copy card is offered rather than losing the text.
+    nonisolated static func landingCheck(verifiesLanding: Bool, dispatched: Bool, hasBaseline: Bool) -> LandingCheck {
+        guard verifiesLanding, dispatched else { return .skip }
+        return hasBaseline ? .readBack : .unverifiedWithoutBaseline
+    }
+
     /// Bounded read-back grace, separate from the one-second clipboard timeout.
     /// A late paste inside this window does not produce a failure verdict.
     nonisolated static let firstCheckDelay: TimeInterval = 0.15

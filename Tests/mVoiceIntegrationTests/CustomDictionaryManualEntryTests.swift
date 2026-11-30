@@ -552,7 +552,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         let session = try AutomaticDictionaryTrainingSession(
             candidate: self.correctionArchiveCandidate(),
                 asr: AppServices.shared.asr,
-            archiveExample: { _ in }
+            archiveExample: { $0.id }
         )
         session.onSuccess = { finished.fulfill() }
         self.withRestoredDictionary([]) {
@@ -569,6 +569,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertEqual(session.screen, .success)
         XCTAssertEqual(session.capturePhase, .idle)
         XCTAssertNil(session.archiveWarning)
+        XCTAssertEqual(session.archivedExampleID, session.candidate.id)
     }
 
     func testClosingAcceptedCorrectionDoesNotCancelArchiveOrReopenPrompt() async throws {
@@ -578,7 +579,10 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         let session = try AutomaticDictionaryTrainingSession(
             candidate: self.correctionArchiveCandidate(),
                 asr: AppServices.shared.asr,
-            archiveExample: { _ in archived.fulfill() }
+            archiveExample: {
+                archived.fulfill()
+                return $0.id
+            }
         )
         session.onSuccess = { noPrompt.fulfill() }
         self.withRestoredDictionary([]) {

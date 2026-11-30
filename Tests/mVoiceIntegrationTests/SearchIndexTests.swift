@@ -1,29 +1,17 @@
-import CryptoKit
-import Darwin
 @testable import mVoice
 import Foundation
 import SQLite3
 import XCTest
-import ZeppelinEmbed
 
-/// The sidebar search index.
-///
-/// `reconcile` is the only write path, so these tests pin the one property it must
-/// have: after any call, the namespace equals the records handed in, whatever was
-/// there before.
+/// Reconciliation and ranked queries for the in-memory sidebar index.
 final class SearchIndexTests: XCTestCase {
-    private var root: URL!
     private var index: SearchIndex!
 
     override func setUpWithError() throws {
-        self.root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SearchIndexTests-\(UUID().uuidString)", isDirectory: true)
-        self.index = SearchIndex(root: MVZeppelinRoot(root: self.root))
+        self.index = SearchIndex()
     }
 
     override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: self.root)
-        self.root = nil
         self.index = nil
     }
 
@@ -35,10 +23,6 @@ final class SearchIndexTests: XCTestCase {
         try Set(await self.index.query(kind, text: query, limit: 50).map(\.id))
     }
 
-    private func count(_ kind: SearchIndexKind) async throws -> Int {
-        try Int(await self.index.namespace(kind).count().count)
-    }
-
     // MARK: - Reconcile
 
     func testFirstReconcileIndexesEveryRowAndTheSecondWritesNothing() async throws {
@@ -46,7 +30,7 @@ final class SearchIndexTests: XCTestCase {
 
         let first = try await self.index.reconcile(.history, with: records)
         XCTAssertEqual(first, .init(upserted: 3, deleted: 0))
-        let count = try await self.count(.history)
+        let count = await self.index.count(.history)
         XCTAssertEqual(count, 3)
 
         let second = try await self.index.reconcile(.history, with: records)
@@ -67,202 +51,29 @@ final class SearchIndexTests: XCTestCase {
         }
     }
 
-    func testSealedRecordOnlyNamespaceReopensWithoutBackfillAndKeepsPrefixMatches() async throws {
-        XCTAssertNil(SearchIndex.spec.vectorSpace)
-        XCTAssertTrue(SearchIndex.spec.attributes.isEmpty)
-        let directory = self.root.appendingPathComponent("sealed", isDirectory: true)
-        let records = [Self.record("meeting notes from monday"), Self.record("harbour lights at dusk")]
-        let initialRoot = MVZeppelinRoot(root: directory)
-        let initial = SearchIndex(root: initialRoot)
-        do {
-            try await initial.reconcile(.history, with: records)
-            let store = try await initial.namespace(.history)
-            _ = try await store.seal()
-            let sealed = try await store.stats()
-            XCTAssertEqual(sealed.activeRowCount, 0, "Record-only rows must leave the active segment when sealed")
-        } catch {
-            await initialRoot.closeAll()
-            throw error
-        }
-        await initialRoot.closeAll()
-
-        // Distinct roots and actor handles exercise the actual reopen path, not
-        // the cached namespace task from the first reconcile.
-        for _ in 0..<3 {
-            let reopenedRoot = MVZeppelinRoot(root: directory)
-            let reopened = SearchIndex(root: reopenedRoot)
-            do {
-                let report = try await reopened.reconcile(.history, with: records)
-                XCTAssertEqual(report, .init(upserted: 0, deleted: 0))
-                for typed in ["mee", "meetin", "notes mo"] {
-                    let hits = try await reopened.query(.history, text: typed, limit: 10)
-                    XCTAssertEqual(Set(hits.map(\.id)), [records[0].id])
-                }
-                let store = try await reopened.namespace(.history)
-                let sealed = try await store.stats()
-                XCTAssertEqual(sealed.activeRowCount, 0, "An unchanged reopen must not create a fresh active backfill")
-            } catch {
-                await reopenedRoot.closeAll()
-                throw error
-            }
-            await reopenedRoot.closeAll()
-        }
-    }
-
-    func testReopenedIndexAppliesInsertDeleteAndRestoredRevisionWithoutRevivingOldText() async throws {
-        let directory = self.root.appendingPathComponent("revisions", isDirectory: true)
+    func testReconcileAppliesInsertDeleteAndRestoredRevisionWithoutRevivingOldText() async throws {
         let kept = Self.record("original harbour text", revision: 6)
         let removed = Self.record("removed lighthouse text", revision: 4)
-        let initialRoot = MVZeppelinRoot(root: directory)
-        let initial = SearchIndex(root: initialRoot)
-        do {
-            try await initial.reconcile(.history, with: [kept, removed])
-            let store = try await initial.namespace(.history)
-            _ = try await store.seal()
-        } catch {
-            await initialRoot.closeAll()
-            throw error
-        }
-        await initialRoot.closeAll()
+        try await self.index.reconcile(.history, with: [kept, removed])
 
-        let reopenedRoot = MVZeppelinRoot(root: directory)
-        let reopened = SearchIndex(root: reopenedRoot)
-        do {
-            let restored = SearchIndexRecord(id: kept.id, revision: 7, timestamp: kept.timestamp, text: "restored mountain text")
-            let inserted = Self.record("new river text")
-            let report = try await reopened.reconcile(.history, with: [restored, inserted])
-            XCTAssertEqual(report, .init(upserted: 2, deleted: 1))
-            let restoredHits = try await reopened.query(.history, text: "mount", limit: 10)
-            let insertedHits = try await reopened.query(.history, text: "riv", limit: 10)
-            let oldHits = try await reopened.query(.history, text: "harbour", limit: 10)
-            let deletedHits = try await reopened.query(.history, text: "lighthouse", limit: 10)
-            XCTAssertEqual(Set(restoredHits.map(\.id)), [kept.id])
-            XCTAssertEqual(Set(insertedHits.map(\.id)), [inserted.id])
-            XCTAssertTrue(oldHits.isEmpty)
-            XCTAssertTrue(deletedHits.isEmpty)
-        } catch {
-            await reopenedRoot.closeAll()
-            throw error
-        }
-        await reopenedRoot.closeAll()
-    }
-
-    func testUnchangedLegacyBackfillSealsOnceAndSmallSubsequentWritesStayActive() async throws {
-        let directory = self.root.appendingPathComponent("maintenance", isDirectory: true)
-        let records = (0..<260).map { Self.record("maintenance harbour entry \($0)") }
-        let legacyRoot = MVZeppelinRoot(root: directory)
-        let legacy = SearchIndex(root: legacyRoot, maintenanceActiveRowLimit: nil)
-        do {
-            try await legacy.reconcile(.history, with: records)
-            let store = try await legacy.namespace(.history)
-            let stats = try await store.stats()
-            XCTAssertEqual(stats.activeRowCount, 260)
-        } catch {
-            await legacyRoot.closeAll()
-            throw error
-        }
-        await legacyRoot.closeAll()
-
-        let maintainedRoot = MVZeppelinRoot(root: directory)
-        let maintained = SearchIndex(root: maintainedRoot)
-        do {
-            let backfill = try await maintained.reconcile(.history, with: records)
-            XCTAssertEqual(backfill, .init(upserted: 0, deleted: 0), "Sealing must not relabel unchanged records as new writes")
-            let store = try await maintained.namespace(.history)
-            let first = try await store.stats()
-            XCTAssertEqual(first.activeRowCount, 0)
-            XCTAssertGreaterThan(first.segmentBytes, 0)
-            let repeated = try await maintained.reconcile(.history, with: records)
-            let second = try await store.stats()
-            XCTAssertEqual(repeated, .init(upserted: 0, deleted: 0))
-            XCTAssertEqual(second.segmentBytes, first.segmentBytes, "An unchanged snapshot must not create another segment")
-            XCTAssertEqual(second.activeRowCount, 0)
-
-            let added = Self.record("one additional river entry")
-            let insertion = try await maintained.reconcile(.history, with: records + [added])
-            let smallWrite = try await store.stats()
-            XCTAssertEqual(insertion, .init(upserted: 1, deleted: 0))
-            XCTAssertEqual(smallWrite.activeRowCount, 1, "Do not seal after every dictation")
-            let hits = try await maintained.query(.history, text: "additional riv", limit: 10)
-            XCTAssertEqual(Set(hits.map(\.id)), [added.id])
-        } catch {
-            await maintainedRoot.closeAll()
-            throw error
-        }
-        await maintainedRoot.closeAll()
-    }
-
-    func testFailedSealingPreservesSearchableRecordsAndRetriesOnNextSnapshot() async throws {
-        let directory = self.root.appendingPathComponent("maintenance-failure", isDirectory: true)
-        let namespace = directory.appendingPathComponent(SearchIndexKind.history.rawValue, isDirectory: true)
-        let database = MVZeppelinRoot(root: directory)
-        let records = (0..<260).map { Self.record("permission harbour entry \($0)") }
-        let legacy = SearchIndex(root: database, maintenanceActiveRowLimit: nil)
-        do {
-            try await legacy.reconcile(.history, with: records)
-            // The live WAL handle stays writable; immutable segment publication
-            // needs a new directory entry and must fail under these permissions.
-            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: namespace.path)
-            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: namespace.path) }
-            let permissionProbe = namespace.appendingPathComponent("permission-probe")
-            var deniesCreation = false
-            do {
-                try Data([0]).write(to: permissionProbe, options: .withoutOverwriting)
-            } catch {
-                deniesCreation = true
-            }
-            if !deniesCreation {
-                try? FileManager.default.removeItem(at: permissionProbe)
-                throw XCTSkip("The test runner can create files despite private directory permissions")
-            }
-            let maintained = SearchIndex(root: database)
-            let report = try await maintained.reconcile(.history, with: records)
-            XCTAssertEqual(report, .init(upserted: 0, deleted: 0), "Maintenance failure must not fail an otherwise successful reconcile")
-            let store = try await maintained.namespace(.history)
-            let failedStats = try await store.stats()
-            XCTAssertEqual(failedStats.activeRowCount, 260)
-            let hits = try await maintained.query(.history, text: "permission harb", limit: 300)
-            XCTAssertEqual(Set(hits.map(\.id)), Set(records.map(\.id)))
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: namespace.path)
-            let retry = try await maintained.reconcile(.history, with: records)
-            let retriedStats = try await store.stats()
-            XCTAssertEqual(retry, .init(upserted: 0, deleted: 0))
-            XCTAssertEqual(retriedStats.activeRowCount, 0)
-            let restoredHits = try await maintained.query(.history, text: "permission harb", limit: 300)
-            XCTAssertEqual(Set(restoredHits.map(\.id)), Set(records.map(\.id)))
-        } catch {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: namespace.path)
-            await database.closeAll()
-            throw error
-        }
-        await database.closeAll()
-    }
-
-    /// A damaged namespace is moved aside by `MVZeppelinRoot`; the next reconcile
-    /// then refills the empty one. Nothing is lost because the store still has it.
-    func testAResetNamespaceIsRefilledByTheNextReconcile() async throws {
-        let records = (1...3).map { Self.record("recoverable \($0)") }
-        try await self.index.reconcile(.history, with: records)
-        try await self.index.namespace(.history).close()
-
-        let manifest = self.root
-            .appendingPathComponent(SearchIndexKind.history.rawValue, isDirectory: true)
-            .appendingPathComponent("manifest.ze")
-        let original = try Data(contentsOf: manifest)
-        try original.prefix(original.count / 2).write(to: manifest)
-
-        // A fresh root, as after a relaunch: the cached handle above is gone.
-        self.index = SearchIndex(root: MVZeppelinRoot(root: self.root))
-        let report = try await self.index.reconcile(.history, with: records)
-        XCTAssertEqual(report, .init(upserted: 3, deleted: 0))
-        let found = try await self.ids(.history, query: "recoverable")
-        XCTAssertEqual(found, Set(records.map(\.id)))
+        let restored = SearchIndexRecord(id: kept.id, revision: 7, timestamp: kept.timestamp, text: "restored mountain text")
+        let inserted = Self.record("new river text")
+        let report = try await self.index.reconcile(.history, with: [restored, inserted])
+        XCTAssertEqual(report, .init(upserted: 2, deleted: 1))
+        let restoredHits = try await self.ids(.history, query: "mount")
+        let insertedHits = try await self.ids(.history, query: "riv")
+        let oldHits = try await self.ids(.history, query: "harbour")
+        let deletedHits = try await self.ids(.history, query: "lighthouse")
+        XCTAssertEqual(restoredHits, [kept.id])
+        XCTAssertEqual(insertedHits, [inserted.id])
+        XCTAssertTrue(oldHits.isEmpty)
+        XCTAssertTrue(deletedHits.isEmpty)
+        let count = await self.index.count(.history)
+        XCTAssertEqual(count, 2)
     }
 
     // MARK: - Query
 
-    /// The reason for zeppelin-embed 0.3.0: the last word is a prefix, and thanks to
-    /// its two-way expansion the mid-word states of a stemmed word still match.
     func testTheLastWordMatchesAsAPrefixWhileTyping() async throws {
         let meeting = Self.record("meeting notes from monday")
         let other = Self.record("the harbour lights at dusk")
@@ -274,6 +85,70 @@ final class SearchIndexTests: XCTestCase {
         }
         let blank = try await self.index.query(.history, text: "   ", limit: 10)
         XCTAssertTrue(blank.isEmpty)
+    }
+
+    func testHistoryQueriesPreserveExpectedMatchesAndRanking() async throws {
+        let samples = [
+            ("en1", "meeting notes from monday"),
+            ("en2", "Meetings were long"),
+            ("en3", "the harbour lights at dusk"),
+            ("ru1", "Встреча с клиентом в пятницу"),
+            ("ru2", "встречи по понедельникам"),
+            ("ru3", "Ёлка и ежик"),
+            ("ru4", "елка зеленая"),
+            ("fr1", "Café crème brûlée"),
+            ("num", "order 12345 shipped v2.0"),
+            ("mix", "клиент meeting"),
+            ("apos", "don't stop e-mail foo_bar"),
+            ("cjk", "東京で会議"),
+        ]
+        let records = Dictionary(uniqueKeysWithValues: samples.map { ($0.0, Self.record($0.1)) })
+        try await self.index.reconcile(.history, with: Array(records.values))
+
+        let meetings = ["mix", "en2", "en1"]
+        let cases: [(String, [String])] = [
+            ("meeting", meetings), ("meetings", meetings), ("meet", meetings), ("MEETING", meetings),
+            ("meeting monday", ["en1", "mix", "en2"]), ("monday meeting", ["en1", "mix", "en2"]),
+            ("meeting zzz", meetings), ("zzz meeting", meetings), ("notes mo", ["en1"]), ("mo notes", ["en1"]),
+            ("встреча", ["ru1"]), ("встреч", ["ru2", "ru1"]), ("встречи", ["ru2"]), ("встречу", []),
+            ("клиент", ["mix", "ru1"]), ("клиенты", ["mix"]), ("клиентом", ["mix", "ru1"]), ("пятн", ["ru1"]),
+            ("елка", ["ru4", "ru3"]), ("ёлка", ["ru4", "ru3"]), ("ежик", ["ru3"]), ("ёжик", ["ru3"]),
+            ("cafe", ["fr1"]), ("café", ["fr1"]), ("creme", ["fr1"]), ("brulee", ["fr1"]),
+            ("12345", ["num"]), ("123", ["num"]), ("v2", ["num"]), ("2.0", ["num"]),
+            ("dont", ["apos"]), ("don't", ["apos"]), ("don", ["apos"]),
+            ("email", ["apos"]), ("e-mail", ["apos"]), ("mail", ["apos"]),
+            ("foo", ["apos"]), ("foo_bar", ["apos"]), ("bar", ["apos"]),
+            ("東京", ["cjk"]), ("会議", ["cjk"]),
+            ("the", []), ("at", []), ("a", []), ("and were", []), ("и", ["ru3"]), ("в", ["ru1"]),
+            ("lights dusk", ["en3"]), ("light", ["en3"]), ("dusk harbour", ["en3"]), ("harbour zzz", ["en3"]),
+            ("клиент meeting", meetings), ("meeting клиент", ["mix", "en2", "en1", "ru1"]),
+        ]
+        for (query, expected) in cases {
+            let hits = try await self.index.query(.history, text: query, limit: 50)
+            let expectedIDs = try expected.map { try XCTUnwrap(records[$0]).id }
+            XCTAssertEqual(hits.map(\.id), expectedIDs, "Query: \(query)")
+        }
+    }
+
+    func testRankingUsesFrequencyThenTimestampThenIDAndAppliesLimit() async throws {
+        let old = Date(timeIntervalSince1970: 100)
+        let recent = Date(timeIntervalSince1970: 200)
+        let firstID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
+        let lastID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000002"))
+        let first = SearchIndexRecord(id: firstID, timestamp: recent, text: "beacon river")
+        let last = SearchIndexRecord(id: lastID, timestamp: recent, text: "beacon forest")
+        let older = SearchIndexRecord(id: UUID(), timestamp: old, text: "beacon mountain")
+        let repeated = SearchIndexRecord(id: UUID(), timestamp: old, text: "beacon beacon")
+        try await self.index.reconcile(.history, with: [last, repeated, older, first])
+
+        let hits = try await self.index.query(.history, text: "beacon", limit: 10)
+        XCTAssertEqual(hits.map(\.id), [repeated.id, first.id, last.id, older.id])
+        let limited = try await self.index.query(.history, text: "beacon", limit: 2)
+        XCTAssertEqual(limited.map(\.id), [repeated.id, first.id])
+        for limit in [0, -1] {
+            let invalid = try await self.index.query(.history, text: "beacon", limit: limit)
+            XCTAssertTrue(invalid.isEmpty)
+        }
     }
 
     // MARK: - Records
@@ -292,7 +167,7 @@ final class SearchIndexTests: XCTestCase {
 
 }
 
-/// Exercises startup through the real history writer, coordinator and Zeppelin queries.
+/// Exercises startup through the real history writer, coordinator and search queries.
 @MainActor
 final class SearchIndexCoordinatorTests: XCTestCase {
     private struct Fixture {
@@ -320,7 +195,7 @@ final class SearchIndexCoordinatorTests: XCTestCase {
             root: root,
             defaults: defaults,
             writer: writer,
-            index: SearchIndex(root: MVZeppelinRoot(root: root.appendingPathComponent("search")))
+            index: SearchIndex()
         )
         do {
             try await body(fixture)
@@ -338,14 +213,8 @@ final class SearchIndexCoordinatorTests: XCTestCase {
     }
 
     private func indexedIDs(_ index: SearchIndex) async throws -> Set<UUID> {
-        // Inspect membership directly: reconciliation can delete the last record
-        // between a separate count and lexical query, which rejects an empty index.
-        let store = try await index.namespace(.history)
-        var ids = Set<UUID>()
-        for try await document in store.documents(fields: []) {
-            ids.insert(document.id.uuid)
-        }
-        return ids
+        // Every fixture entry includes "Test" in its searchable app and window names.
+        try Set(await index.query(.history, text: "test", limit: .max).map(\.id))
     }
 
     private func waitForIndexedIDs(_ expected: Set<UUID>, in index: SearchIndex) async throws {
@@ -365,7 +234,7 @@ final class SearchIndexCoordinatorTests: XCTestCase {
             try fixture.defaults.set(JSONEncoder().encode([saved]), forKey: "TranscriptionHistoryEntries")
             try await fixture.index.reconcile(.history, with: [saved.searchRecord, stale.searchRecord])
 
-            // The initial migration needs a write lock. Hold it longer than the 250 ms debounce.
+            // Hold the initial migration's write lock while flushing the coordinator.
             _ = try TranscriptionHistoryDatabase(url: fixture.historyURL)
             var connection: OpaquePointer?
             XCTAssertEqual(sqlite3_open(fixture.historyURL.path, &connection), SQLITE_OK)
@@ -379,8 +248,8 @@ final class SearchIndexCoordinatorTests: XCTestCase {
             defer { withExtendedLifetime(coordinator) {} }
             coordinator.start(historyStore: history)
 
-            try await Task.sleep(for: .milliseconds(700))
-            XCTAssertTrue(history.isLoading, "The fixture must keep loading beyond the debounce")
+            try await coordinator.waitUntilCurrent()
+            XCTAssertTrue(history.isLoading, "The fixture must keep loading while the migration is locked")
             let duringLoad = try await self.indexedIDs(fixture.index)
             XCTAssertEqual(duringLoad, [saved.id, stale.id], "An incomplete startup snapshot must not delete indexed history")
 
@@ -416,7 +285,7 @@ final class SearchIndexCoordinatorTests: XCTestCase {
             XCTAssertFalse(history.isLoading)
             XCTAssertNotNil(history.persistenceError)
 
-            try await Task.sleep(for: .milliseconds(700))
+            try await coordinator.waitUntilCurrent()
             let afterFailure = try await self.indexedIDs(fixture.index)
             XCTAssertEqual(afterFailure, [saved.id, deleted.id, stale.id])
 
@@ -429,7 +298,7 @@ final class SearchIndexCoordinatorTests: XCTestCase {
                 windowTitle: pending.windowTitle
             )
             history.deleteEntry(id: deleted.id)
-            try await Task.sleep(for: .milliseconds(700))
+            try await coordinator.waitUntilCurrent()
             let afterEdits = try await self.indexedIDs(fixture.index)
             XCTAssertEqual(afterEdits, [saved.id, deleted.id, stale.id], "Edits after a failed load are still an incomplete snapshot")
 
@@ -495,7 +364,7 @@ final class SearchIndexCoordinatorTests: XCTestCase {
             coordinator.start(historyStore: history)
 
             try await history.waitUntilLoaded()
-            try await Task.sleep(for: .milliseconds(700))
+            try await coordinator.waitUntilCurrent()
             let beforeClear = try await self.indexedIDs(fixture.index)
             XCTAssertEqual(beforeClear, [saved.id])
             history.clearAllHistory()
@@ -603,17 +472,6 @@ final class SearchIndexCoordinatorTests: XCTestCase {
             }
             await coordinator.stop()
         }
-    }
-}
-
-private struct SearchBenchmarkRecord: Decodable {
-    let id: UUID
-    let revision: UInt64
-    let timestampMilliseconds: Int64
-    let text: String
-
-    var record: SearchIndexRecord {
-        SearchIndexRecord(id: self.id, revision: self.revision, timestamp: Date(timeIntervalSince1970: Double(self.timestampMilliseconds) / 1000), text: self.text)
     }
 }
 
@@ -879,409 +737,4 @@ final class SearchIndexCoordinatorSchedulingTests: XCTestCase {
             XCTAssertEqual(calls.count, 1)
         }
     }
-}
-
-private struct SearchBenchmarkStats: Codable {
-    let activeRows: UInt64
-    let residentOwnedBytes: UInt64
-    let mappedBytes: UInt64
-    let segmentBytes: UInt64
-    let walBytes: UInt64
-    let physicalFootprint: UInt64?
-
-    init(_ stats: StoreStats) {
-        self.activeRows = stats.activeRowCount
-        self.residentOwnedBytes = stats.residentOwnedBytes
-        self.mappedBytes = stats.mappedBytes
-        self.segmentBytes = stats.segmentBytes
-        self.walBytes = stats.walBytes
-        self.physicalFootprint = stats.physicalFootprint
-    }
-}
-
-private struct SearchBenchmarkReopen: Codable {
-    let queryMilliseconds: Double
-    let reconcileMilliseconds: Double
-    let returnedHits: Int
-    let beforeQueryPhysicalFootprintBytes: UInt64?
-    let afterQueryPhysicalFootprintBytes: UInt64?
-    let afterReconcilePhysicalFootprintBytes: UInt64?
-    let stats: SearchBenchmarkStats
-}
-
-private struct SearchBenchmarkVariant: Codable {
-    let label: String
-    let recordCount: Int
-    let openMilliseconds: Double
-    let reconcileMilliseconds: Double
-    let initialUpserts: Int
-    let initialDeletes: Int
-    let beforeOpenPhysicalFootprintBytes: UInt64?
-    let afterOpenPhysicalFootprintBytes: UInt64?
-    let afterReconcilePhysicalFootprintBytes: UInt64?
-    let before: SearchBenchmarkStats
-    let after: SearchBenchmarkStats
-    let membershipSHA256: String
-    let queryMembershipSHA256: [String: String]
-    let reopens: [SearchBenchmarkReopen]
-}
-
-extension SearchIndexTests {
-    /// Exercises the real coordinator's snapshot construction and index updates,
-    /// using synthetic finished dictations only. No audio, preferences or real stores.
-    @MainActor
-    func testOptInSequentialDictationMemoryGrowth() async throws {
-        guard let path = ProcessInfo.processInfo.environment["MVOICE_SEARCH_APPEND_MEMORY_REPORT"], !path.isEmpty else {
-            throw XCTSkip("Supply an external JSON report path for the incremental memory simulation")
-        }
-        let database = MVZeppelinRoot(root: self.root.appendingPathComponent("append-memory", isDirectory: true))
-        let index = SearchIndex(root: database)
-        let coordinator = SearchIndexCoordinator(index: index, refresh: {}, preparationTimeout: .seconds(120))
-        var entries = (0..<12_880).map { number in
-            TranscriptionHistoryEntry(
-                rawText: "not indexed",
-                processedText: "seedhistory item\(number) " + String(repeating: "meeting project update planning notes ", count: 5),
-                appName: "Synthetic fixture",
-                windowTitle: "Search memory simulation",
-                wasAIProcessed: false
-            )
-        }
-        var samples: [SearchAppendMemorySample] = []
-        var timings: [Double] = []
-        var peak: UInt64 = 0
-        var samplerTicks = 0
-        var sampler: Task<Void, Never>?
-        do {
-            coordinator.submit(.history(entries))
-            try await coordinator.waitUntilCurrent()
-            _ = try await index.query(.history, text: "seedhistory", limit: 50)
-            let store = try await index.namespace(.history)
-            try samples.append(await self.appendMemorySample("prepared baseline", added: 0, sourceRows: entries.count, store: store))
-            peak = Self.physicalFootprint() ?? 0
-            sampler = Task {
-                // Bound diagnostic storage/work even if native recovery is slow.
-                while !Task.isCancelled, samplerTicks < 20_000 {
-                    peak = max(peak, Self.physicalFootprint() ?? 0)
-                    samplerTicks += 1
-                    do { try await Task.sleep(for: .milliseconds(10)) } catch { return }
-                }
-            }
-            for added in 1...1024 {
-                entries.append(TranscriptionHistoryEntry(
-                    rawText: "not indexed",
-                    processedText: "appendmarker update\(added) " + String(repeating: "finished dictation project followup ", count: added % 8 + 1),
-                    appName: "Synthetic fixture",
-                    windowTitle: "Sequential additions",
-                    wasAIProcessed: false
-                ))
-                let started = ContinuousClock.now
-                coordinator.submit(.history(entries))
-                try await coordinator.waitUntilCurrent()
-                timings.append(Self.milliseconds(since: started))
-                if added % 32 == 0 || added == 1 || added == 255 || added == 257 {
-                    let hits = try await index.query(.history, text: "appendmarker update\(added)", limit: 50)
-                    XCTAssertTrue(hits.contains { $0.id == entries.last?.id })
-                    try samples.append(await self.appendMemorySample("sequential", added: added, sourceRows: entries.count, store: store))
-                }
-                if added % 256 == 0 {
-                    let stats = try await store.stats()
-                    XCTAssertEqual(stats.activeRowCount, 0)
-                    print("Search append simulation: \(added) additions indexed and sealed")
-                }
-            }
-            // A rapid event burst must keep only the latest successor snapshot.
-            for added in 1025...1280 {
-                entries.append(TranscriptionHistoryEntry(
-                    rawText: "not indexed",
-                    processedText: "burstmarker update\(added) " + String(repeating: "rapid finished history update ", count: 6),
-                    appName: "Synthetic fixture",
-                    windowTitle: "Burst additions",
-                    wasAIProcessed: false
-                ))
-                coordinator.submit(.history(entries))
-            }
-            try await coordinator.waitUntilCurrent()
-            try samples.append(await self.appendMemorySample("burst drained", added: 1280, sourceRows: entries.count, store: store))
-            let burstStats = try await store.stats()
-            XCTAssertEqual(burstStats.activeRowCount, 0)
-            // More words require more memory even with the same row-count limit.
-            for added in 1281...1408 {
-                entries.append(TranscriptionHistoryEntry(
-                    rawText: "not indexed",
-                    processedText: "longmarker update\(added) " + String(repeating: "longer dictation contains discussion of project details and followup actions ", count: 220),
-                    appName: "Synthetic fixture",
-                    windowTitle: "Long additions",
-                    wasAIProcessed: false
-                ))
-                coordinator.submit(.history(entries))
-                try await coordinator.waitUntilCurrent()
-                if added % 32 == 0 {
-                    try samples.append(await self.appendMemorySample("long entries", added: added, sourceRows: entries.count, store: store))
-                }
-            }
-            try await Task.sleep(for: .milliseconds(300))
-            try samples.append(await self.appendMemorySample("settled", added: 1408, sourceRows: entries.count, store: store))
-            var actual = Set<UUID>()
-            for try await row in store.documents(fields: []) {
-                actual.insert(row.id.uuid)
-            }
-            XCTAssertEqual(actual, Set(entries.map(\.id)))
-            let latest = try await index.query(.history, text: "longmarker update1408", limit: 50)
-            XCTAssertTrue(latest.contains { $0.id == entries.last?.id })
-            sampler?.cancel()
-            await sampler?.value
-            await coordinator.stop()
-            await database.closeAll()
-            let closed = Self.physicalFootprint()
-            let reopenedRoot = MVZeppelinRoot(root: self.root.appendingPathComponent("append-memory", isDirectory: true))
-            let reopened = SearchIndex(root: reopenedRoot)
-            let reopenStart = ContinuousClock.now
-            let reopenedHits = try await reopened.query(.history, text: "longmarker update1408", limit: 50)
-            let reopenMilliseconds = Self.milliseconds(since: reopenStart)
-            XCTAssertTrue(reopenedHits.contains { $0.id == entries.last?.id })
-            let reopenedStore = try await reopened.namespace(.history)
-            try samples.append(await self.appendMemorySample("reopened", added: 1408, sourceRows: entries.count, store: reopenedStore))
-            await reopenedRoot.closeAll()
-            let sorted = timings.sorted()
-            let report = SearchAppendMemoryReport(
-                initialRows: 12_880,
-                addedRows: 1408,
-                peakPhysicalFootprintBytes: peak,
-                closedPhysicalFootprintBytes: closed,
-                samplerTicks: samplerTicks,
-                medianUpdateMilliseconds: sorted[sorted.count / 2],
-                p95UpdateMilliseconds: sorted[Int(Double(sorted.count - 1) * 0.95)],
-                reopenMilliseconds: reopenMilliseconds,
-                samples: samples
-            )
-            let output = URL(fileURLWithPath: path)
-            try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(report).write(to: output, options: .withoutOverwriting)
-            print("Search append memory report: \(output.path)")
-        } catch {
-            sampler?.cancel()
-            await sampler?.value
-            await coordinator.stop()
-            await database.closeAll()
-            throw error
-        }
-    }
-
-    private func appendMemorySample(_ phase: String, added: Int, sourceRows: Int, store: ZeppelinStore) async throws -> SearchAppendMemorySample {
-        let stats = try await store.stats()
-        return SearchAppendMemorySample(
-            phase: phase,
-            addedRows: added,
-            sourceRows: sourceRows,
-            processPhysicalFootprintBytes: Self.physicalFootprint(),
-            index: SearchBenchmarkStats(stats),
-            cacheBytes: stats.cacheBytes,
-            queryPoolBytes: stats.queryPoolBytes,
-            openFiles: stats.openFiles
-        )
-    }
-
-    /// Explicitly supplied JSON is an exported private copy, never a production
-    /// store. Both variants modify only unique test roots. Reports omit all text.
-    func testOptInCopiedRealHistoryReopenBenchmark() async throws {
-        let environment = ProcessInfo.processInfo.environment
-        guard let recordsPath = environment["MVOICE_SEARCH_BENCHMARK_RECORDS"],
-              let outputPath = environment["MVOICE_SEARCH_BENCHMARK_OUTPUT"]
-        else { throw XCTSkip("Supply private record JSON and a report directory to run the search reopen benchmark") }
-        let input = URL(fileURLWithPath: recordsPath)
-        let attributes = try FileManager.default.attributesOfItem(atPath: input.path)
-        XCTAssertLessThanOrEqual((attributes[.size] as? NSNumber)?.intValue ?? Int.max, 256 * 1024 * 1024)
-        guard (attributes[.size] as? NSNumber)?.intValue ?? Int.max <= 256 * 1024 * 1024 else {
-            throw CocoaError(.fileReadTooLarge)
-        }
-        let records = try JSONDecoder().decode([SearchBenchmarkRecord].self, from: Data(contentsOf: input)).map(\.record)
-        XCTAssertTrue((10_000...20_000).contains(records.count), "Use the real approximately 13k-record corpus")
-        let expectedIDs = Set(records.map(\.id))
-        XCTAssertEqual(expectedIDs.count, records.count)
-        guard (10_000...20_000).contains(records.count), expectedIDs.count == records.count else {
-            throw CocoaError(.coderInvalidValue)
-        }
-        let queries = ["the", "meeting", "mo", "project", "update"]
-        let labels: [String]
-        if let variant = environment["MVOICE_SEARCH_BENCHMARK_VARIANT"] {
-            guard ["baseline", "optimized"].contains(variant) else { throw CocoaError(.coderInvalidValue) }
-            labels = [variant]
-        } else {
-            labels = ["baseline", "optimized"]
-        }
-        var variants: [SearchBenchmarkVariant] = []
-        try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
-        for label in labels {
-            let directory = self.root.appendingPathComponent(label, isDirectory: true)
-            if let sourcePath = environment["MVOICE_SEARCH_BENCHMARK_SOURCE_INDEX"] {
-                // Optional frozen index copy permits unchanged legacy-backfill
-                // timing. The provided source directory is never opened/written.
-                try FileManager.default.copyItem(at: URL(fileURLWithPath: sourcePath, isDirectory: true), to: directory)
-            }
-            let result = try await self.benchmarkVariant(label, directory: directory, records: records, queries: queries)
-            XCTAssertEqual(result.membershipSHA256, Self.membershipHash(expectedIDs))
-            if label == "optimized" { XCTAssertEqual(result.after.activeRows, 0) }
-            if let baseline = variants.first {
-                XCTAssertEqual(result.queryMembershipSHA256, baseline.queryMembershipSHA256, "Sealing must preserve all matching IDs; top-50 score ties may legitimately reorder")
-                XCTAssertEqual(result.initialUpserts, baseline.initialUpserts)
-                XCTAssertEqual(result.initialDeletes, baseline.initialDeletes)
-            }
-            variants.append(result)
-            if label == "optimized", let preparedPath = environment["MVOICE_SEARCH_BENCHMARK_EXPORT_PREPARED_INDEX"] {
-                // An explicitly requested private fixture for a fresh-process
-                // reopen measurement; never exported by ordinary test runs.
-                let destination = URL(fileURLWithPath: preparedPath, isDirectory: true)
-                try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                try FileManager.default.copyItem(at: directory, to: destination)
-                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destination.path)
-            }
-        }
-        let output = URL(fileURLWithPath: outputPath, isDirectory: true)
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let report = output.appendingPathComponent("search-index-benchmark-\(UUID().uuidString).json")
-        try encoder.encode(variants).write(to: report, options: .withoutOverwriting)
-        print("Search index benchmark report: \(report.path)")
-    }
-
-    private func benchmarkVariant(_ label: String, directory: URL, records: [SearchIndexRecord], queries: [String]) async throws -> SearchBenchmarkVariant {
-        let root = MVZeppelinRoot(root: directory)
-        let index = SearchIndex(root: root, maintenanceActiveRowLimit: label == "baseline" ? nil : 256)
-        let beforeOpenFootprint = Self.physicalFootprint()
-        let start = ContinuousClock.now
-        let store: ZeppelinStore
-        let before: StoreStats
-        let report: SearchIndex.ReconcileReport
-        let openMilliseconds: Double
-        let afterOpenFootprint: UInt64?
-        let reconcileMilliseconds: Double
-        let afterReconcileFootprint: UInt64?
-        let after: StoreStats
-        var membership = Set<UUID>()
-        var queryHashes: [String: String] = [:]
-        do {
-            store = try await index.namespace(.history)
-            openMilliseconds = Self.milliseconds(since: start)
-            afterOpenFootprint = Self.physicalFootprint()
-            before = try await store.stats()
-            let reconcileStart = ContinuousClock.now
-            report = try await index.reconcile(.history, with: records)
-            reconcileMilliseconds = Self.milliseconds(since: reconcileStart)
-            afterReconcileFootprint = Self.physicalFootprint()
-            after = try await store.stats()
-            for try await document in store.documents(fields: []) {
-                membership.insert(document.id.uuid)
-            }
-            // Full membership avoids mistaking a different ordering of equal
-            // BM25 scores at the result limit for a lost document.
-            for query in queries {
-                let hits = try await index.query(.history, text: query, limit: records.count)
-                queryHashes[query] = Self.membershipHash(Set(hits.map(\.id)))
-            }
-        } catch {
-            await root.closeAll()
-            throw error
-        }
-        await root.closeAll()
-        var reopens: [SearchBenchmarkReopen] = []
-        for iteration in 0..<5 {
-            let freshRoot = MVZeppelinRoot(root: directory)
-            let fresh = SearchIndex(root: freshRoot, maintenanceActiveRowLimit: label == "baseline" ? nil : 256)
-            do {
-                let beforeQueryFootprint = Self.physicalFootprint()
-                let queryStart = ContinuousClock.now
-                // This first query opens the namespace; no cached actor/handle
-                // from a prior iteration can hide startup WAL replay.
-                let hits = try await fresh.query(.history, text: queries[iteration % queries.count], limit: 50)
-                let queryMilliseconds = Self.milliseconds(since: queryStart)
-                let afterQueryFootprint = Self.physicalFootprint()
-                let reconcileStart = ContinuousClock.now
-                let unchanged = try await fresh.reconcile(.history, with: records)
-                let reconcileMilliseconds = Self.milliseconds(since: reconcileStart)
-                let afterReconcileFootprint = Self.physicalFootprint()
-                XCTAssertEqual(unchanged, .init(upserted: 0, deleted: 0))
-                let freshStore = try await fresh.namespace(.history)
-                let stats = try await freshStore.stats()
-                let count = try await freshStore.count().count
-                XCTAssertEqual(count, UInt64(records.count))
-                reopens.append(SearchBenchmarkReopen(
-                    queryMilliseconds: queryMilliseconds,
-                    reconcileMilliseconds: reconcileMilliseconds,
-                    returnedHits: hits.count,
-                    beforeQueryPhysicalFootprintBytes: beforeQueryFootprint,
-                    afterQueryPhysicalFootprintBytes: afterQueryFootprint,
-                    afterReconcilePhysicalFootprintBytes: afterReconcileFootprint,
-                    stats: SearchBenchmarkStats(stats)
-                ))
-            } catch {
-                await freshRoot.closeAll()
-                throw error
-            }
-            await freshRoot.closeAll()
-        }
-        return SearchBenchmarkVariant(
-            label: label,
-            recordCount: records.count,
-            openMilliseconds: openMilliseconds,
-            reconcileMilliseconds: reconcileMilliseconds,
-            initialUpserts: report.upserted,
-            initialDeletes: report.deleted,
-            beforeOpenPhysicalFootprintBytes: beforeOpenFootprint,
-            afterOpenPhysicalFootprintBytes: afterOpenFootprint,
-            afterReconcilePhysicalFootprintBytes: afterReconcileFootprint,
-            before: SearchBenchmarkStats(before),
-            after: SearchBenchmarkStats(after),
-            membershipSHA256: Self.membershipHash(membership),
-            queryMembershipSHA256: queryHashes,
-            reopens: reopens
-        )
-    }
-
-    private static func membershipHash(_ ids: Set<UUID>) -> String {
-        let input = ids.map(\.uuidString).sorted().joined(separator: "\n")
-        return SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func milliseconds(since start: ContinuousClock.Instant) -> Double {
-        let components = start.duration(to: .now).components
-        return Double(components.seconds) * 1000 + Double(components.attoseconds) / 1_000_000_000_000_000
-    }
-
-    private static func physicalFootprint() -> UInt64? {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let capacity = Int(count)
-        let result = withUnsafeMutablePointer(to: &info) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: capacity) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        return result == KERN_SUCCESS ? info.phys_footprint : nil
-    }
-}
-
-private struct SearchAppendMemorySample: Codable {
-    let phase: String
-    let addedRows: Int
-    let sourceRows: Int
-    let processPhysicalFootprintBytes: UInt64?
-    let index: SearchBenchmarkStats
-    let cacheBytes: UInt64
-    let queryPoolBytes: UInt64
-    let openFiles: UInt64
-}
-
-private struct SearchAppendMemoryReport: Codable {
-    let initialRows: Int
-    let addedRows: Int
-    let peakPhysicalFootprintBytes: UInt64
-    let closedPhysicalFootprintBytes: UInt64?
-    let samplerTicks: Int
-    let medianUpdateMilliseconds: Double
-    let p95UpdateMilliseconds: Double
-    let reopenMilliseconds: Double
-    let samples: [SearchAppendMemorySample]
 }

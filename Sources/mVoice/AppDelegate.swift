@@ -148,31 +148,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if !Self.restartPrepared {
             self.shutdownASRRuntimeForTermination()
         }
-        self.closeZeppelinForTermination()
+        self.stopSearchForTermination()
         #if DEBUG
         AudioTopologyDiagnostics.shared.stop()
         #endif
     }
 
-    /// Short deadline: the index is rebuilt from its source stores, so a timeout
-    /// costs a log replay at startup and nothing else.
-    private func closeZeppelinForTermination() {
-        var didClose = false
+    /// Gives the search coordinator a short window to drain an active update.
+    private func stopSearchForTermination() {
+        AppSearchService.shared.stop()
+        var didStop = false
         Task {
-            AppSearchService.shared.stop()
             await SearchIndexCoordinator.shared.stop()
-            await MVZeppelinRoot.shared.shutdown()
-            didClose = true
+            didStop = true
         }
 
         let deadline = Date().addingTimeInterval(2)
-        while !didClose, Date() < deadline {
+        while !didStop, Date() < deadline {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
 
-        if !didClose {
+        if !didStop {
             DebugLogger.shared.warning(
-                "Timed out closing Zeppelin namespaces during termination",
+                "Timed out stopping search during termination",
                 source: "AppDelegate"
             )
         }

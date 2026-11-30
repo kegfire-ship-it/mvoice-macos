@@ -1,0 +1,8 @@
+MediaRemoteAdapter
+
+Source:   https://github.com/ejbills/mediaremote-adapter
+Revision: 7d5b6cc99b933ae2a2378d11ee9798acf6b69009 (first revision with a LICENSE file)
+License:  BSD 3-Clause, see LICENSE in this folder
+
+mVoice embeds the MediaRemoteAdapter framework and its run.pl helper unchanged.
+It is used to pause and resume media playback while dictating.

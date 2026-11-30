@@ -248,6 +248,7 @@ final class DictionaryCorrectionOverlayController {
 
     /// «Отменить»: puts the dictionary back as it was before «Добавить», if nothing else changed it since.
     private func undoAdd() {
+        guard let session = self.session, session.screen == .success else { return }
         if let before = self.entriesBeforeAdd,
            let after = self.entriesAfterAdd,
            SettingsStore.shared.customDictionaryEntries == after
@@ -255,6 +256,15 @@ final class DictionaryCorrectionOverlayController {
             SettingsStore.shared.customDictionaryEntries = before
             ASRService.invalidateDictionaryCache()
             NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
+        }
+        if let exampleID = session.archivedExampleID {
+            Task(priority: .utility) {
+                do {
+                    try await DictionaryCorrectionArchive.shared.remove(id: exampleID)
+                } catch {
+                    DebugLogger.shared.warning("Could not remove the undone audio example", source: "DictionaryCorrectionArchive")
+                }
+            }
         }
         self.entriesBeforeAdd = nil
         self.entriesAfterAdd = nil
