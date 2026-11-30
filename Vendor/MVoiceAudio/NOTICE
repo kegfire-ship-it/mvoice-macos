@@ -1,0 +1,23 @@
+MVoiceAudio
+Based on FluidAudio by FluidInference.
+
+This directory is a modified copy of FluidAudio by FluidInference
+(https://github.com/FluidInference/FluidAudio), licensed under the
+Apache License, Version 2.0. See LICENSE in this directory.
+
+Changes made for mVoice:
+- Renamed the Swift package, product and module from FluidAudio to MVoiceAudio.
+- Kept only the library sources (no command-line tool, no tests).
+- Renamed log subsystems, dispatch queue labels, temporary file names and one
+  debug environment variable (MVOICE_AUDIO_FRONTEND_PIPELINE_MODE).
+- Collected the on-disk model cache folder names in ModelCacheLocation.swift.
+  The folders are now mVoiceAudio and mvoiceaudio. mVoice copies models from
+  the old upstream folder (FluidAudio) on first launch and leaves it in place.
+- Removed the empty `FluidAudio` namespace struct.
+- Further local changes are recorded in the mVoice git history.
+
+Third-party components bundled with FluidAudio keep their own licenses, see
+ThirdPartyLicenses/.
+
+Speech models are downloaded from the FluidInference organization on Hugging
+Face; their repository names (FluidInference/...) are used as published.

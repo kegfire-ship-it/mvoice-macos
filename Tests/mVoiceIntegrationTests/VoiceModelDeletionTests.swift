@@ -1,0 +1,531 @@
+import AppKit
+@testable import mVoice
+import Foundation
+import SwiftUI
+import XCTest
+
+@MainActor
+private final class DeletionFixtureProvider: TranscriptionProvider {
+    let name = "Deletion fixture"
+    let isAvailable = true
+    var isReady = true
+    var clearCalls = 0
+    var prepareCalls = 0
+    var cachedFilesExist = false
+    var clear: (() async throws -> Void)?
+    var prepareBody: (() async throws -> Void)?
+    var preparationProgressHandler: ((ModelPreparationProgress) -> Void)?
+
+    func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {
+        self.prepareCalls += 1
+        self.preparationProgressHandler = progressHandler
+        try await self.prepareBody?()
+    }
+
+    func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+        ASRTranscriptionResult(text: "", confidence: 0)
+    }
+
+    func modelsExistOnDisk() -> Bool { self.cachedFilesExist }
+
+    func clearCache() async throws {
+        self.clearCalls += 1
+        try await self.clear?()
+        self.isReady = false
+    }
+}
+
+@MainActor
+final class VoiceModelDeletionTests: XCTestCase {
+    private func makeNoHardwareController(for asr: ASRService) -> DirectCoreAudioLifecycleController {
+        DirectCoreAudioLifecycleController(
+            packetHandler: asr.recoveryPacketHandlerForTesting,
+            inputFactory: { _, _ in throw CocoaError(.fileReadUnknown) },
+            fingerprintReader: { _ in throw CocoaError(.fileReadUnknown) },
+            installsHardwareListeners: false,
+            deviceSnapshotReader: { _ in throw CocoaError(.fileReadUnknown) },
+            deviceLivenessReader: { _ in nil },
+            deviceResolver: { _ in throw CocoaError(.fileReadUnknown) },
+            onFormatInvalidated: { _ in }
+        )
+    }
+
+    func testBusyBackupAdmissionPreservesCapturedPCMProviderAndActivity() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.selectedSpeechModel
+        defer { settings.selectedSpeechModel = previous }
+        settings.selectedSpeechModel = .appleSpeech
+        let asr = ASRService()
+        let original = DeletionFixtureProvider()
+        let replacement = DeletionFixtureProvider()
+        asr.modelProvidersForTesting[.appleSpeech] = original
+        asr.modelProvidersForTesting[.parakeetTDT] = replacement
+        asr.isAsrReady = true
+        // Never open an input, query Core Audio, or install real hardware listeners.
+        let controller = self.makeNoHardwareController(for: asr)
+        let samples: [Float] = [0.12, -0.24, 0.31]
+        asr.configureAudioRouteRecoveryForTesting(controller: controller, devices: [], initialSamples: samples)
+        let dictation = try asr.acquireExclusiveActivity(.dictation)
+        let before = asr.audioRouteRecoveryStateForTesting
+        XCTAssertThrowsError(try asr.beginSettingsBackupRestore()) { error in
+            guard case ASRActivityError.settingsRestoreUnavailable = error else { return XCTFail("Unexpected admission error: \(error)") }
+        }
+        XCTAssertEqual(settings.selectedSpeechModel, .appleSpeech)
+        XCTAssertTrue((asr.transcriptionProviderForTesting as? DeletionFixtureProvider) === original)
+        XCTAssertTrue(asr.isAsrReady)
+        XCTAssertEqual(asr.activeExclusiveActivity, .dictation)
+        let after = asr.audioRouteRecoveryStateForTesting
+        XCTAssertTrue(after.acceptingPCM)
+        XCTAssertEqual(after.samples, samples)
+        XCTAssertEqual(after.pending, before.pending)
+        XCTAssertEqual(after.recovering, before.recovering)
+        XCTAssertEqual(original.prepareCalls + replacement.prepareCalls, 0)
+        XCTAssertEqual(original.clearCalls + replacement.clearCalls, 0)
+        await asr.finishAudioRouteRecoveryTest()
+        asr.releaseExclusiveActivity(dictation)
+        let admitted = try asr.beginSettingsBackupRestore()
+        XCTAssertEqual(asr.activeExclusiveActivity, .settingsRestore)
+        asr.releaseExclusiveActivity(admitted)
+        XCTAssertNil(asr.activeExclusiveActivity)
+    }
+
+    func testBackupReservationRejectsNewTranscriptionModelWorkAndPreview() async throws {
+        let asr = ASRService()
+        let selected = SettingsStore.shared.selectedSpeechModel
+        let provider = DeletionFixtureProvider()
+        asr.modelProvidersForTesting[selected] = provider
+        asr.modelProvidersForTesting[.whisperTiny] = provider
+        let reservation = try asr.beginSettingsBackupRestore()
+        for activity: ASRExclusiveActivity in [.dictation, .modelMaintenance] {
+            XCTAssertThrowsError(try asr.acquireExclusiveActivity(activity))
+        }
+        do {
+            try await asr.ensureAsrReady()
+            XCTFail("Preparation must not enter while a backup is being applied")
+        } catch let ASRActivityError.activityInProgress(activity) {
+            XCTAssertEqual(activity, .settingsRestore)
+        }
+        do {
+            try await asr.downloadModel(.whisperTiny, progressHandler: nil)
+            XCTFail("Download must not enter while a backup is being applied")
+        } catch let ASRActivityError.activityInProgress(activity) {
+            XCTAssertEqual(activity, .settingsRestore)
+        }
+        do {
+            try await asr.clearModelCache(for: .whisperTiny)
+            XCTFail("Deletion must not enter while a backup is being applied")
+        } catch {}
+        asr.micStatus = .authorized
+        await asr.startMicrophonePreview()
+        XCTAssertFalse(asr.isMicrophonePreviewActive)
+        XCTAssertFalse(asr.hasActiveModelDownload)
+        XCTAssertFalse(asr.hasActiveModelPreparation)
+        XCTAssertNil(asr.deletingModelID)
+        XCTAssertEqual(provider.prepareCalls, 0)
+        XCTAssertEqual(provider.clearCalls, 0)
+        XCTAssertEqual(SettingsStore.shared.selectedSpeechModel, selected)
+        XCTAssertEqual(asr.activeExclusiveActivity, .settingsRestore)
+        asr.releaseExclusiveActivity(reservation)
+        XCTAssertNil(asr.activeExclusiveActivity)
+        let retry = try asr.beginSettingsBackupRestore()
+        asr.releaseExclusiveActivity(retry)
+    }
+
+    func testSynchronousBackupResetPrecedesQueuedPostImportAdmission() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.selectedSpeechModel
+        defer { settings.selectedSpeechModel = previous }
+        settings.selectedSpeechModel = .parakeetTDT
+        let asr = ASRService()
+        asr.configureAudioRouteRecoveryForTesting(
+            controller: self.makeNoHardwareController(for: asr), devices: [], initialSamples: []
+        )
+        await asr.finishAudioRouteRecoveryTest()
+        // Provider construction is metadata-only; no preparation or model load.
+        let retired = try XCTUnwrap(asr.transcriptionProviderForTesting as? MVoiceAudioProvider)
+        asr.isAsrReady = true
+        let reservation = try asr.beginSettingsBackupRestore()
+        settings.selectedSpeechModel = .parakeetTDTv2
+        // Mirrors the unchanged-idle import tail: synchronous invalidation,
+        // UI event/queued caller, then lease release, with no intervening await.
+        asr.handleSettingsBackupDidRestore()
+        XCTAssertTrue(asr.isAsrReady, "The held reservation defers retirement until release")
+        XCTAssertEqual(asr.activeExclusiveActivity, .settingsRestore)
+        let queuedCaller = Task { @MainActor in
+            XCTAssertFalse(asr.isAsrReady, "A queued caller must never see old ready state after import admission releases")
+            XCTAssertFalse((asr.transcriptionProviderForTesting as? MVoiceAudioProvider) === retired, "The old cached provider must be retired before the caller runs")
+            do {
+                let next = try asr.acquireExclusiveActivity(.dictation)
+                asr.releaseExclusiveActivity(next)
+            } catch let ASRActivityError.activityInProgress(activity) {
+                XCTAssertEqual(activity, .modelMaintenance, "The bounded model reset may still own admission")
+            } catch { XCTFail("Unexpected queued admission error: \(error)") }
+        }
+        asr.releaseExclusiveActivity(reservation)
+        XCTAssertFalse(asr.isAsrReady)
+        XCTAssertFalse((asr.transcriptionProviderForTesting as? MVoiceAudioProvider) === retired)
+        // Cache-existence checks use a fake and never prepare/load actual models.
+        let replacement = DeletionFixtureProvider()
+        asr.modelProvidersForTesting[.parakeetTDTv2] = replacement
+        await queuedCaller.value
+        await asr.finishAudioRouteRecoveryTest()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while asr.activeExclusiveActivity != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertNil(asr.activeExclusiveActivity)
+        XCTAssertEqual(replacement.prepareCalls, 0)
+        XCTAssertEqual(replacement.clearCalls, 0)
+        let retry = try asr.beginSettingsBackupRestore()
+        asr.releaseExclusiveActivity(retry)
+    }
+
+    func testActiveDownloadRejectsBackupWithoutCancellingOrChangingIt() async throws {
+        let asr = ASRService()
+        let selected = SettingsStore.shared.selectedSpeechModel
+        let provider = DeletionFixtureProvider()
+        asr.modelProvidersForTesting[.whisperTiny] = provider
+        provider.prepareBody = {
+            XCTAssertTrue(asr.hasActiveModelDownload)
+            XCTAssertThrowsError(try asr.beginSettingsBackupRestore())
+            XCTAssertNil(asr.activeExclusiveActivity)
+            XCTAssertTrue(asr.hasActiveModelDownload)
+            XCTAssertFalse(asr.isCancellingModelDownload)
+            XCTAssertEqual(SettingsStore.shared.selectedSpeechModel, selected)
+        }
+        try await asr.downloadModel(.whisperTiny, progressHandler: nil)
+        XCTAssertEqual(provider.prepareCalls, 1)
+        XCTAssertEqual(provider.clearCalls, 0)
+        provider.prepareBody = nil
+        let retry = try asr.beginSettingsBackupRestore()
+        asr.releaseExclusiveActivity(retry)
+    }
+
+    func testActivePreparationRejectsBackupWithoutCancellingIt() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.selectedSpeechModel
+        defer { settings.selectedSpeechModel = previous }
+        settings.selectedSpeechModel = .whisperTiny
+        let asr = ASRService()
+        let provider = DeletionFixtureProvider()
+        asr.modelProvidersForTesting[.whisperTiny] = provider
+        provider.prepareBody = {
+            XCTAssertTrue(asr.hasActiveModelPreparation)
+            XCTAssertThrowsError(try asr.beginSettingsBackupRestore())
+            XCTAssertNil(asr.activeExclusiveActivity)
+            XCTAssertTrue(asr.hasActiveModelPreparation)
+            XCTAssertFalse(asr.isCancellingModelPreparation)
+            throw CocoaError(.fileReadUnknown)
+        }
+        do { try await asr.ensureAsrReady() } catch {}
+        XCTAssertEqual(provider.prepareCalls, 1)
+        XCTAssertEqual(provider.clearCalls, 0)
+        provider.prepareBody = nil
+        let retry = try asr.beginSettingsBackupRestore()
+        asr.releaseExclusiveActivity(retry)
+    }
+
+    func testCompletedProviderResetDoesNotPermanentlyBlockBackupImport() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.selectedSpeechModel
+        defer { settings.selectedSpeechModel = previous }
+        settings.selectedSpeechModel = .whisperTiny
+        let asr = ASRService()
+        let provider = DeletionFixtureProvider()
+        asr.modelProvidersForTesting[.whisperTiny] = provider
+        asr.resetTranscriptionProvider()
+        XCTAssertThrowsError(try asr.beginSettingsBackupRestore())
+        let deadline = ContinuousClock.now + .seconds(3)
+        while asr.activeExclusiveActivity != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertNil(asr.activeExclusiveActivity)
+        // Give the independent executor drain its actor turn; no ensureAsrReady
+        // call is allowed to hide a stale completed reset handle in this regression.
+        var reservation: ASRActivityLease?
+        while reservation == nil, ContinuousClock.now < deadline {
+            reservation = try? asr.beginSettingsBackupRestore()
+            if reservation == nil { try await Task.sleep(for: .milliseconds(1)) }
+        }
+        let admitted = try XCTUnwrap(reservation)
+        asr.releaseExclusiveActivity(admitted)
+        XCTAssertEqual(provider.prepareCalls, 0)
+        XCTAssertEqual(provider.clearCalls, 0)
+        XCTAssertEqual(settings.selectedSpeechModel, .whisperTiny)
+    }
+
+    func testCancelledBackupAdmissionNeverAcquiresAnActivity() async throws {
+        let asr = ASRService()
+        let cancelled = Task { () throws -> ASRActivityLease in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try asr.beginSettingsBackupRestore()
+        }
+        do { _ = try await cancelled.value; XCTFail("Cancelled imports must not reserve activity") } catch is CancellationError {}
+        XCTAssertNil(asr.activeExclusiveActivity)
+        let retry = try asr.beginSettingsBackupRestore()
+        asr.releaseExclusiveActivity(retry)
+    }
+
+    func testRestoredSelectionRetiresReadyModelOnlyAfterActiveWorkFinishes() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.selectedSpeechModel
+        defer { settings.selectedSpeechModel = previous }
+        for model: SettingsStore.SpeechModel in [.parakeetTDTv2, .whisperBase] {
+            settings.selectedSpeechModel = .parakeetTDT
+            let asr = ASRService()
+            let old = DeletionFixtureProvider()
+            let restored = DeletionFixtureProvider()
+            asr.modelProvidersForTesting[.parakeetTDT] = old
+            asr.modelProvidersForTesting[model] = restored
+            asr.isAsrReady = true
+            let lease = try asr.acquireExclusiveActivity(.dictation)
+            settings.selectedSpeechModel = model
+            asr.handleSettingsBackupDidRestore()
+            XCTAssertTrue(asr.isAsrReady, "Restoring settings must not interrupt active dictation")
+            XCTAssertEqual(asr.activeExclusiveActivity, .dictation)
+            XCTAssertEqual(old.clearCalls, 0)
+            XCTAssertEqual(restored.prepareCalls, 0)
+            await asr.finishAudioRouteRecoveryTest()
+            asr.releaseExclusiveActivity(lease)
+            XCTAssertFalse(asr.isAsrReady, "The old ready model must be retired before the next dictation")
+            XCTAssertEqual(settings.selectedSpeechModel, model)
+            XCTAssertEqual(old.clearCalls, 0, "Restoring settings must retain downloaded files")
+            let deadline = Date().addingTimeInterval(2)
+            while asr.activeExclusiveActivity != nil, Date() < deadline {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            XCTAssertNil(asr.activeExclusiveActivity)
+        }
+    }
+
+    func testInactiveModelDownloadsKeepActiveSelectionAndRejectCompetingDeletion() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.selectedSpeechModel
+        defer { settings.selectedSpeechModel = previous }
+        settings.selectedSpeechModel = .parakeetTDT
+        for model: SettingsStore.SpeechModel in [.parakeetTDTv2, .whisperBase] {
+            let asr = ASRService()
+            let target = DeletionFixtureProvider()
+            let active = DeletionFixtureProvider()
+            asr.isAsrReady = true
+            asr.modelProvidersForTesting[model] = target
+            asr.modelProvidersForTesting[.parakeetTDT] = active
+            target.prepareBody = {
+                XCTAssertEqual(asr.downloadingModelId, model.id)
+                XCTAssertEqual(settings.selectedSpeechModel, .parakeetTDT)
+                do {
+                    try await asr.clearModelCache(for: model)
+                    XCTFail("A model being downloaded must not be deleted")
+                } catch {}
+                XCTAssertTrue(asr.hasActiveModelDownload)
+            }
+            try await asr.downloadModel(model, progressHandler: nil)
+            XCTAssertEqual(target.prepareCalls, 1)
+            XCTAssertEqual(active.prepareCalls, 0)
+            XCTAssertEqual(active.clearCalls, 0)
+            XCTAssertTrue(active.isReady)
+            XCTAssertTrue(asr.isAsrReady)
+            XCTAssertEqual(settings.selectedSpeechModel, .parakeetTDT)
+            XCTAssertFalse(asr.hasActiveModelDownload)
+            XCTAssertNil(asr.downloadingModelId)
+            target.prepareBody = nil
+        }
+    }
+
+    func testFailedAndCancelledDownloadsReleaseAdmission() async throws {
+        let selected = SettingsStore.shared.selectedSpeechModel
+        for model: SettingsStore.SpeechModel in [.parakeetTDTv2, .whisperBase] {
+            let asr = ASRService()
+            let provider = DeletionFixtureProvider()
+            asr.modelProvidersForTesting[model] = provider
+            for cancelled in [false, true] {
+                provider.prepareBody = {
+                    if cancelled { throw CancellationError() }
+                    throw URLError(.notConnectedToInternet)
+                }
+                do {
+                    try await asr.downloadModel(model, progressHandler: nil)
+                    XCTFail("Failure must reach the caller")
+                } catch {}
+                XCTAssertEqual(SettingsStore.shared.selectedSpeechModel, selected)
+                XCTAssertFalse(asr.hasActiveModelDownload)
+                XCTAssertNil(asr.downloadingModelId)
+                XCTAssertFalse(asr.isCancellingModelDownload)
+            }
+            provider.prepareBody = nil
+            try await asr.downloadModel(model, progressHandler: nil)
+            XCTAssertEqual(provider.prepareCalls, 3)
+        }
+    }
+
+    func testInactiveDeletionRemovesOnlyTargetAndKeepsSelection() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.selectedSpeechModel
+        defer { settings.selectedSpeechModel = previous }
+        settings.selectedSpeechModel = .whisperBase
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = try directory.appendingPathComponent(XCTUnwrap(SettingsStore.SpeechModel.whisperTiny.whisperModelFile))
+        let sibling = try directory.appendingPathComponent(XCTUnwrap(SettingsStore.SpeechModel.whisperBase.whisperModelFile))
+        let targetLegacy = directory.appendingPathComponent("ggml-tiny.bin")
+        let siblingLegacy = directory.appendingPathComponent("ggml-base.bin")
+        try Data([3]).write(to: targetLegacy)
+        try Data([4]).write(to: siblingLegacy)
+        try Data([1]).write(to: target)
+        try Data([2]).write(to: sibling)
+        let active = DeletionFixtureProvider()
+        let asr = ASRService()
+        asr.isAsrReady = true
+        asr.modelProvidersForTesting[.whisperBase] = active
+        asr.modelProvidersForTesting[.whisperTiny] = WhisperProvider(modelDirectory: directory, modelOverride: .whisperTiny)
+        try await asr.clearModelCache(for: .whisperTiny)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: targetLegacy.path))
+        XCTAssertEqual(try Data(contentsOf: siblingLegacy), Data([4]))
+        XCTAssertEqual(try Data(contentsOf: sibling), Data([2]))
+        XCTAssertEqual(settings.selectedSpeechModel, .whisperBase)
+        XCTAssertTrue(asr.isAsrReady)
+        XCTAssertTrue(active.isReady)
+        XCTAssertEqual(active.clearCalls, 0)
+        XCTAssertNil(asr.deletingModelID)
+        XCTAssertNil(asr.activeExclusiveActivity)
+        // Repeated deletion is safe and does not remove the sibling.
+        try await asr.clearModelCache(for: .whisperTiny)
+        XCTAssertEqual(try Data(contentsOf: sibling), Data([2]))
+    }
+
+    func testActiveDeletionUsesCurrentProviderAndBlocksCompetingWork() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.selectedSpeechModel
+        defer { settings.selectedSpeechModel = previous }
+        settings.selectedSpeechModel = .whisperBase
+        let asr = ASRService()
+        let provider = DeletionFixtureProvider()
+        asr.modelProvidersForTesting[.whisperBase] = provider
+        asr.isAsrReady = true
+        provider.clear = {
+            XCTAssertEqual(asr.deletingModelID, SettingsStore.SpeechModel.whisperBase.id)
+            XCTAssertEqual(asr.activeExclusiveActivity, .modelMaintenance)
+            XCTAssertFalse(asr.isAsrReady)
+            do {
+                try await asr.downloadModel(.whisperTiny, progressHandler: nil)
+                XCTFail("Download must not start during deletion")
+            } catch {}
+            do {
+                try await asr.ensureAsrReady()
+                XCTFail("Preparation must not start during deletion")
+            } catch {}
+            do {
+                try await asr.clearModelCache(for: .whisperTiny)
+                XCTFail("A second deletion must not start")
+            } catch {}
+            XCTAssertFalse(asr.hasActiveModelDownload)
+            XCTAssertFalse(asr.hasActiveModelPreparation)
+        }
+        try await asr.clearModelCache()
+        XCTAssertEqual(provider.clearCalls, 1)
+        XCTAssertFalse(provider.isReady)
+        XCTAssertEqual(provider.prepareCalls, 0)
+        XCTAssertFalse(asr.isAsrReady)
+        XCTAssertEqual(settings.selectedSpeechModel, .whisperBase)
+        XCTAssertNil(asr.deletingModelID)
+        provider.clear = nil
+    }
+
+    func testFailureAndBusyActivityDoNotChangeSelectionOrLeaveDeletionBlocked() async throws {
+        let asr = ASRService()
+        let provider = DeletionFixtureProvider()
+        let selected = SettingsStore.shared.selectedSpeechModel
+        asr.modelProvidersForTesting[.whisperTiny] = provider
+        let lease = try asr.acquireExclusiveActivity(.dictation)
+        do {
+            try await asr.clearModelCache(for: .whisperTiny)
+            XCTFail("Deletion must not interrupt dictation")
+        } catch {}
+        XCTAssertEqual(provider.clearCalls, 0)
+        XCTAssertEqual(asr.activeExclusiveActivity, .dictation)
+        asr.releaseExclusiveActivity(lease)
+        provider.clear = { throw CocoaError(.fileWriteNoPermission) }
+        do {
+            try await asr.clearModelCache(for: .whisperTiny)
+            XCTFail("Deletion failures must reach the caller")
+        } catch {
+            XCTAssertEqual((error as NSError).code, CocoaError.fileWriteNoPermission.rawValue)
+        }
+        XCTAssertEqual(SettingsStore.shared.selectedSpeechModel, selected)
+        XCTAssertNil(asr.deletingModelID)
+        provider.clear = nil
+        try await asr.clearModelCache(for: .whisperTiny)
+        XCTAssertEqual(provider.clearCalls, 2)
+    }
+
+    func testDownloadInProgressRejectsDeletionWithoutCancellingDownload() async throws {
+        let asr = ASRService()
+        let provider = DeletionFixtureProvider()
+        asr.modelProvidersForTesting[.whisperTiny] = provider
+        provider.prepareBody = {
+            XCTAssertTrue(asr.hasActiveModelDownload)
+            do {
+                try await asr.clearModelCache(for: .whisperTiny)
+                XCTFail("Deletion must not remove a downloading model")
+            } catch {}
+            XCTAssertTrue(asr.hasActiveModelDownload)
+            XCTAssertFalse(asr.isCancellingModelDownload)
+            XCTAssertNil(asr.deletingModelID)
+        }
+        try await asr.downloadModel(.whisperTiny, progressHandler: nil)
+        XCTAssertEqual(provider.prepareCalls, 1)
+        XCTAssertEqual(provider.clearCalls, 0)
+        XCTAssertFalse(asr.hasActiveModelDownload)
+        provider.prepareBody = nil
+    }
+
+    func testPreparationInProgressRejectsDeletion() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.selectedSpeechModel
+        defer { settings.selectedSpeechModel = previous }
+        settings.selectedSpeechModel = .whisperTiny
+        let asr = ASRService()
+        let provider = DeletionFixtureProvider()
+        asr.modelProvidersForTesting[.whisperTiny] = provider
+        provider.prepareBody = {
+            XCTAssertTrue(asr.hasActiveModelPreparation)
+            do {
+                try await asr.clearModelCache(for: .whisperTiny)
+                XCTFail("Deletion must not interrupt model preparation")
+            } catch {}
+            XCTAssertTrue(asr.hasActiveModelPreparation)
+            XCTAssertFalse(asr.isCancellingModelPreparation)
+            throw CocoaError(.fileReadUnknown)
+        }
+        do { try await asr.ensureAsrReady() } catch {}
+        XCTAssertEqual(provider.prepareCalls, 1)
+        XCTAssertEqual(provider.clearCalls, 0)
+        XCTAssertFalse(asr.hasActiveModelPreparation)
+        provider.prepareBody = nil
+    }
+
+    func testCancelledDeletionDoesNotTouchFilesOrLeaveBusyState() async throws {
+        let asr = ASRService()
+        let provider = DeletionFixtureProvider()
+        asr.modelProvidersForTesting[.whisperTiny] = provider
+        let task = Task { try await asr.clearModelCache(for: .whisperTiny) }
+        task.cancel()
+        do {
+            try await task.value
+            XCTFail("A cancelled request must not delete anything")
+        } catch is CancellationError {} catch { XCTFail("Unexpected error: \(error)") }
+        XCTAssertEqual(provider.clearCalls, 0)
+        XCTAssertNil(asr.deletingModelID)
+        XCTAssertNil(asr.activeExclusiveActivity)
+    }
+
+    func testParakeetLoadCancellationClearsIncompleteCache() {
+        #if arch(arm64)
+        for model: SettingsStore.SpeechModel in [.parakeetTDTv2, .parakeetTDT] {
+            XCTAssertTrue(MVoiceAudioProvider(modelOverride: model, configureWordBoosting: false).shouldClearCacheAfterCancellation)
+        }
+        #endif
+    }
+}

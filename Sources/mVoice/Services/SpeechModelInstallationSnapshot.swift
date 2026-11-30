@@ -1,0 +1,234 @@
+import Combine
+import Foundation
+#if canImport(MVoiceAudio)
+import MVoiceAudio
+#endif
+
+/// UI reads immutable IDs. Only an event-triggered worker inspects downloaded files.
+@MainActor
+final class SpeechModelInstallationSnapshot: ObservableObject {
+    static let shared = SpeechModelInstallationSnapshot()
+
+    nonisolated enum State: Equatable, Sendable {
+        case checking, ready, failed
+    }
+
+    nonisolated struct Probe: Sendable {
+        nonisolated enum Kind: Sendable {
+            case builtIn
+            case parakeet(ParakeetSpeechModelCatalog.Descriptor)
+            case realtime(folder: String, requiredModels: [String])
+            case whisper(file: String, expectedBytes: Int64)
+            case unavailable
+        }
+
+        let modelID: String
+        let kind: Kind
+        var rejectedManifestHashes: Set<String> = []
+    }
+
+    nonisolated struct ScanResult: Equatable, Sendable {
+        let installedIDs: Set<String>
+        let updateAvailableIDs: Set<String>
+        let installedArchiveHashes: [String: String]
+        let installedManifestHashes: [String: String]
+
+        init(installedIDs: Set<String>, updateAvailableIDs: Set<String> = [], installedArchiveHashes: [String: String] = [:], installedManifestHashes: [String: String] = [:]) {
+            self.installedIDs = installedIDs
+            self.updateAvailableIDs = updateAvailableIDs
+            self.installedArchiveHashes = installedArchiveHashes
+            self.installedManifestHashes = installedManifestHashes
+        }
+    }
+
+    nonisolated struct Value: Equatable, Sendable {
+        let state: State
+        let result: ScanResult
+        let latestDescriptors: [String: ParakeetSpeechModelCatalog.Descriptor]
+    }
+
+    typealias Scanner = @Sendable ([Probe]) async throws -> Set<String>
+    typealias ResultScanner = @Sendable ([Probe]) async throws -> ScanResult
+    @Published private(set) var value = Value(state: .checking, result: ScanResult(installedIDs: []), latestDescriptors: [:])
+    var installedIDs: Set<String> { self.value.result.installedIDs }
+    var updateAvailableIDs: Set<String> { self.value.result.updateAvailableIDs }
+    var installedArchiveHashes: [String: String] { self.value.result.installedArchiveHashes }
+    var installedManifestHashes: [String: String] { self.value.result.installedManifestHashes }
+    var latestDescriptors: [String: ParakeetSpeechModelCatalog.Descriptor] { self.value.latestDescriptors }
+    var state: State { self.value.state }
+    var isChecking: Bool { self.state == .checking }
+    var canUseModelActions: Bool { self.state == .ready }
+
+    private let capture: @MainActor () -> [Probe]
+    private let scanner: ResultScanner
+    private let timeoutNanoseconds: UInt64
+    private var generation: UInt64 = 0
+    private var pending: (generation: UInt64, probes: [Probe])?
+    private var worker: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+    private var deadlineID: UUID?
+
+    init(
+        timeoutNanoseconds: UInt64 = 5_000_000_000,
+        capture: @escaping @MainActor () -> [Probe] = SpeechModelInstallationSnapshot.captureProbes,
+        scanner: Scanner? = nil,
+        resultScanner: @escaping ResultScanner = { try await SpeechModelInstallationSnapshot.scanResult($0) }
+    ) {
+        self.timeoutNanoseconds = timeoutNanoseconds
+        self.capture = capture
+        if let scanner {
+            self.scanner = { try ScanResult(installedIDs: await scanner($0)) }
+        } else {
+            self.scanner = resultScanner
+        }
+    }
+
+    func isInstalled(modelID: String) -> Bool { self.installedIDs.contains(modelID) }
+    func isUpdateAvailable(modelID: String) -> Bool { self.updateAvailableIDs.contains(modelID) }
+
+    /// A display/profile key lookup only; it never starts download or reads disk.
+    func installedDescriptor(for model: SettingsStore.SpeechModel) -> ParakeetSpeechModelCatalog.Descriptor? {
+        // mVoice: только Parakeet v2/v3 с Hugging Face — у них нет версий архива.
+        _ = model
+        return nil
+    }
+
+    /// Keep at most one worker and one latest request. Byte-progress callbacks never call this.
+    func refresh() {
+        self.generation &+= 1
+        self.pending = (self.generation, self.capture())
+        self.value = Value(state: .checking, result: self.value.result, latestDescriptors: self.value.latestDescriptors)
+        if self.deadline == nil {
+            let id = UUID()
+            self.deadlineID = id
+            self.deadline = Task { [weak self, timeoutNanoseconds] in
+                do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
+                guard !Task.isCancelled, let self, self.deadlineID == id, self.state == .checking else { return }
+                self.cancel()
+            }
+        }
+        self.startWorkerIfNeeded()
+    }
+
+    /// Starts a refresh and returns once it has settled (ready or failed). The
+    /// deadline in `refresh()` bounds the wait.
+    func refreshAndWait() async {
+        self.refresh()
+        while self.state == .checking, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    /// A slow/unavailable volume has a visible bounded exit. A canceled worker must
+    /// actually drain before a replacement starts, even when filesystem IO cannot cancel.
+    func cancel() {
+        self.generation &+= 1
+        self.pending = nil
+        self.worker?.cancel()
+        self.deadline?.cancel()
+        self.deadline = nil
+        self.deadlineID = nil
+        self.value = Value(state: .failed, result: ScanResult(installedIDs: []), latestDescriptors: self.value.latestDescriptors)
+    }
+
+    private func startWorkerIfNeeded() {
+        guard self.worker == nil, self.pending != nil else { return }
+        self.worker = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled, let request = self.pending {
+                self.pending = nil
+                do {
+                    let installed = try await self.scanner(request.probes)
+                    guard !Task.isCancelled, request.generation == self.generation else { continue }
+                    let descriptors = Dictionary(request.probes.compactMap { probe -> (String, ParakeetSpeechModelCatalog.Descriptor)? in
+                        guard case let .parakeet(descriptor) = probe.kind else { return nil }
+                        return (probe.modelID, descriptor)
+                    }, uniquingKeysWith: { _, latest in latest })
+                    self.value = Value(state: .ready, result: installed, latestDescriptors: descriptors)
+                    self.finishDeadline()
+                } catch {
+                    guard !Task.isCancelled, request.generation == self.generation else { continue }
+                    self.value = Value(state: .failed, result: ScanResult(installedIDs: []), latestDescriptors: self.value.latestDescriptors)
+                    self.finishDeadline()
+                }
+            }
+            self.worker = nil
+            self.startWorkerIfNeeded()
+        }
+    }
+
+    private func finishDeadline() {
+        self.deadline?.cancel()
+        self.deadline = nil
+        self.deadlineID = nil
+    }
+
+    private static func captureProbes() -> [Probe] {
+        // Every model this Mac can run, not only the ones on the «Модель» screen:
+        // the picker lists them all, and built-in Apple engines must read as installed.
+        return SettingsStore.SpeechModel.allCases.filter(SettingsStore.SpeechModel.isSupportedOnThisMac).map { model in
+            let kind: Probe.Kind
+            if let descriptor = model.parakeetDescriptor {
+                kind = .parakeet(descriptor)
+            } else if let file = model.whisperModelFile {
+                kind = .whisper(file: file, expectedBytes: model.expectedDownloadBytes)
+            } else {
+                switch model {
+                case .appleSpeech, .appleSpeechAnalyzer:
+                    kind = .builtIn
+                case .parakeetRealtime:
+                    #if canImport(MVoiceAudio)
+                    kind = .realtime(folder: Repo.parakeetEou160.folderName, requiredModels: Array(ModelNames.ParakeetEOU.requiredModels).sorted())
+                    #else
+                    kind = .unavailable
+                    #endif
+                default:
+                    kind = .unavailable
+                }
+            }
+            return Probe(modelID: model.id, kind: kind)
+        }
+    }
+
+    @concurrent static func scan(_ probes: [Probe], cachesDirectory: URL? = nil, modelsDirectory: URL? = nil) async throws -> Set<String> {
+        try await self.scanResult(probes, cachesDirectory: cachesDirectory, modelsDirectory: modelsDirectory).installedIDs
+    }
+
+    @concurrent static func scanResult(_ probes: [Probe], cachesDirectory: URL? = nil, modelsDirectory: URL? = nil) async throws -> ScanResult {
+        var installed: Set<String> = []
+        var updates: Set<String> = []
+        var hashes: [String: String] = [:]
+        var manifests: [String: String] = [:]
+        let fm = FileManager.default
+        let caches = cachesDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let models = modelsDirectory ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent(ModelCacheLocation.modelsRelativePath, isDirectory: true)
+        for probe in probes {
+            try Task.checkCancellation()
+            let exists: Bool
+            switch probe.kind {
+            case .builtIn:
+                exists = true
+            case let .parakeet(descriptor):
+                exists = models.map { descriptor.artifactsAreComplete(at: descriptor.cacheDirectory(in: $0)) } ?? false
+            case let .realtime(folder, requiredModels):
+                let directory = models?.appendingPathComponent("parakeet-eou-streaming", isDirectory: true)
+                    .appendingPathComponent(folder, isDirectory: true)
+                exists = directory.map { root in
+                    requiredModels.allSatisfy {
+                        HuggingFaceModelDownloader.artifactIsComplete(at: root.appendingPathComponent($0), isDirectory: $0.hasSuffix(".mlmodelc"))
+                    }
+                } ?? false
+            case let .whisper(file, expectedBytes):
+                let url = caches?.appendingPathComponent("WhisperModels", isDirectory: true).appendingPathComponent(file)
+                let attributes = url.flatMap { try? fm.attributesOfItem(atPath: $0.path) }
+                exists = expectedBytes > 0 && (attributes?[.size] as? NSNumber)?.int64Value == expectedBytes
+            case .unavailable:
+                exists = false
+            }
+            if exists { installed.insert(probe.modelID) }
+        }
+        try Task.checkCancellation()
+        return ScanResult(installedIDs: installed, updateAvailableIDs: updates, installedArchiveHashes: hashes, installedManifestHashes: manifests)
+    }
+}

@@ -1,0 +1,86 @@
+{
+  "sourceLanguage": "ru",
+  "strings": {
+    "NSAccessibilityUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice needs Accessibility permission to listen for its hotkey and type dictated text into other apps."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice нужен универсальный доступ, чтобы реагировать на сочетание клавиш и вставлять текст диктовки в другие приложения."
+          }
+        }
+      }
+    },
+    "NSAppleEventsUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice needs permission to control System Events to manage launch at login."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice нужен доступ к System Events, чтобы управлять запуском при входе."
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice needs microphone access to turn your voice into text. Audio is processed on this Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice нужен доступ к микрофону, чтобы преобразовывать речь в текст. Аудио обрабатывается на этом Mac."
+          }
+        }
+      }
+    },
+    "NSScreenCaptureUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice needs Screen & System Audio access only for features you turn on explicitly."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice записывает экран и системный звук для функций, которые вы включаете сами."
+          }
+        }
+      }
+    },
+    "NSSpeechRecognitionUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice uses on-device speech recognition to transcribe your voice."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice распознаёт речь на этом Mac и преобразует её в текст."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

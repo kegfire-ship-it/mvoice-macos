@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ru</string>
+	</array>
+	<key>CFBundleDisplayName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>MVoiceSlot</key>
+	<string>$(MVOICE_SLOT)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>LSUIElement</key>
+	<false/>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>mVoice needs Accessibility permission to listen for its hotkey and type dictated text into other apps.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>mVoice needs permission to control System Events to manage launch at login.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Maxim Lupascu. Based on FluidVoice, GPLv3.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>mVoice needs microphone access to turn your voice into text. Audio is processed on this Mac.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>mVoice uses screen access to capture a screenshot of the region you select.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>mVoice uses on-device speech recognition to transcribe your voice.</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://maxkegfire.com/mvoice/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>0n3jsTHC4nmtvZQQcckcNr9Wj4iGoV8llAxTiIS5xtU=</string>
+</dict>
+</plist>
