@@ -1,0 +1,17 @@
+[Unit]
+Description=mVoice: count downloads (GitHub releases + update DMGs from nginx logs)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/mvoice-stats/server.py collect-downloads
+User=mvoice-stats
+# Read the nginx access logs; only counts per file and day are stored.
+SupplementaryGroups=adm
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StateDirectory=mvoice-stats
+StateDirectoryMode=0700
+UMask=0077

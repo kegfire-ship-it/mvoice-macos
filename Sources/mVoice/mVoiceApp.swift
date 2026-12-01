@@ -13,6 +13,8 @@ struct MVApp: App {
     @StateObject private var menuBarManager = MenuBarManager()
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var updater = MVUpdater.shared
+    /// Menu commands are rebuilt in the new interface language on a live switch.
+    @ObservedObject private var language = AppLanguageObserver.shared
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     init() {
@@ -35,20 +37,20 @@ struct MVApp: App {
         .commands {
             CommandGroup(after: .appInfo) {
                 if MVUpdater.isEnabled {
-                    Button("Проверить обновления…") {
+                    Button(String(localized: "Проверить обновления…")) {
                         self.updater.checkForUpdates()
                     }
                     .disabled(!self.updater.canCheckForUpdates)
                 }
             }
             CommandGroup(replacing: .appSettings) {
-                Button("Настройки…") {
+                Button(String(localized: "Настройки…")) {
                     self.menuBarManager.openPreferencesFromUI()
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
             CommandGroup(after: .textEditing) {
-                Button("Find") {
+                Button(String(localized: "Find")) {
                     NotificationCenter.default.post(name: .sidebarSearchFocusRequested, object: nil)
                 }
                 .keyboardShortcut("f", modifiers: .command)

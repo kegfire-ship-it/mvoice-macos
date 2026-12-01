@@ -17,7 +17,10 @@ struct ScreenshotTrayView: View {
     private static let depthStep: CGFloat = 13
     private static let maxDepthRoom: CGFloat = depthStep * 2
 
-    var body: some View {
+    // Own window: follows a live interface-language switch (LiveLocalization.swift).
+    var body: some View { self.liveLanguageContent.mvLiveLanguage() }
+
+    @ViewBuilder private var liveLanguageContent: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             self.tray

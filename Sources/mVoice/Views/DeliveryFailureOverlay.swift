@@ -232,7 +232,10 @@ private struct DeliveryFailureOverlayRoot: View {
     let generation: UInt64
     let content: DeliveryFailureOverlayView
 
-    var body: some View {
+    // Own window: follows a live interface-language switch (LiveLocalization.swift).
+    var body: some View { self.liveLanguageContent.mvLiveLanguage() }
+
+    @ViewBuilder private var liveLanguageContent: some View {
         self.content.id(self.generation)
     }
 }

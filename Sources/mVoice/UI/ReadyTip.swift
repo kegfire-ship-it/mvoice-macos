@@ -128,7 +128,10 @@ struct ReadyTipView: View {
         }
     }
 
-    var body: some View {
+    // Own window: follows a live interface-language switch (LiveLocalization.swift).
+    var body: some View { self.liveLanguageContent.mvLiveLanguage() }
+
+    @ViewBuilder private var liveLanguageContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("mVoice готов")
                 .font(self.theme.typography.sectionTitle)
@@ -170,6 +173,7 @@ struct ReadyTipView: View {
         .onChange(of: self.inDock) { _, value in
             guard SettingsStore.shared.showInDock != value else { return }
             SettingsStore.shared.showInDock = value
+            DockIconCleanup.showInDockChanged(to: value)
         }
     }
 
@@ -188,7 +192,7 @@ private struct ReadyTipDemo: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
     private static let period: Double = 5
-    private static let phrase = String(localized: "Привет! Это мой голос.")
+    private static var phrase: String { String(localized: "Привет! Это мой голос.") }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: self.reduceMotion)) { context in

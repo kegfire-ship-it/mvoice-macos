@@ -228,6 +228,7 @@ struct TranscriptionHistoryView: View {
     // MARK: Actions
 
     private func copy(_ entry: TranscriptionHistoryEntry) {
+        AnalyticsService.shared.recordHistoryCopy()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(Self.text(of: entry), forType: .string)
         self.copiedID = entry.id

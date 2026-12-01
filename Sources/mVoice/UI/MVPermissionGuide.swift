@@ -399,7 +399,10 @@ private struct MVPermissionGuideCard: View {
     @State private var nudged = false
     @State private var hoveringIcon = false
 
-    var body: some View {
+    // Own window: follows a live interface-language switch (LiveLocalization.swift).
+    var body: some View { self.liveLanguageContent.mvLiveLanguage() }
+
+    @ViewBuilder private var liveLanguageContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             self.header
             self.dragTile

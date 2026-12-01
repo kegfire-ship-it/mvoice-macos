@@ -627,11 +627,8 @@ final class TypingService {
                     "target=\(targetAssessment.logDescription) \(focusDiagnostic)",
                 source: "TypingService"
             )
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(PasteVerifier.totalDecisionDelay * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                evidence.verified(.unknown(reason: "baseline_unavailable"))
-            }
+            // Nothing to read back, so waiting cannot change the verdict: offer the copy card now.
+            evidence.verified(.unknown(reason: "baseline_unavailable"))
         }
         // The caller starts correction tracking after completing delivery UI.
         return result
@@ -790,11 +787,7 @@ final class TypingService {
                         "elapsedMs=\(Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000).rounded()))",
                     source: "TypingService"
                 )
-                if case .unknown = verdict {
-                    let remaining = PasteVerifier.totalDecisionDelay - (ProcessInfo.processInfo.systemUptime - startedAt)
-                    if remaining > 0 { try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
-                    guard !Task.isCancelled else { return }
-                }
+                // An unknown verdict is final as soon as it is reached: the card shows right away.
                 let completedVerdict = verdict
                 await MainActor.run { evidence.verified(completedVerdict) }
             }

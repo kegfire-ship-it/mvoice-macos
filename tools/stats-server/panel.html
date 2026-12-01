@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>mVoice: статистика</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --card: #ffffff; --ink: #17181a; --muted: #6b6f76; --line: #e6e6e1;
+    --accent: #2f7d5b; --accent-soft: #d9ece3; --warn: #b4532a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121314; --card: #1b1c1e; --ink: #ececea; --muted: #9a9ea5; --line: #2a2b2e;
+            --accent: #5cc195; --accent-soft: #1f3a2e; --warn: #e08a5f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 17px; margin: 0 0 14px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  .grid { display: grid; gap: 16px; }
+  .kpis { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin-bottom: 16px; }
+  .two { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+  .card { background: var(--card); border-radius: 14px; padding: 18px 20px; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+  .kpi .v { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .kpi .l { color: var(--muted); font-size: 13px; }
+  .section { margin-top: 16px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td, th { text-align: left; padding: 7px 0; border-bottom: 1px solid var(--line); font-weight: 400; }
+  th { color: var(--muted); font-size: 13px; }
+  td.n, th.n { text-align: right; padding-left: 12px; white-space: nowrap; }
+  .bar { height: 6px; background: var(--accent-soft); border-radius: 3px; margin-top: 4px; }
+  .bar > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  svg text { fill: var(--muted); font-size: 11px; }
+  .legend { display: flex; gap: 14px; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
+  .muted { color: var(--muted); }
+  .cohort td.n { min-width: 44px; }
+  .empty { color: var(--muted); padding: 8px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>mVoice: как им пользуются</h1>
+  <p class="sub" id="stamp">Загружаю…</p>
+
+  <div class="grid kpis" id="kpis"></div>
+
+  <div class="grid two">
+    <div class="card"><h2>Активные пользователи по дням</h2><div class="legend"><span><i class="dot" style="background:var(--accent)"></i>за день</span><span><i class="dot" style="background:var(--muted)"></i>за 7 дней</span></div><div id="chart-users"></div></div>
+    <div class="card"><h2>Диктовка по дням, часы речи</h2><div id="chart-hours"></div></div>
+  </div>
+
+  <div class="grid two section">
+    <div class="card"><h2>Скачивания</h2><div id="downloads"></div></div>
+    <div class="card"><h2>Кто остаётся</h2><div id="retention"></div></div>
+  </div>
+
+  <div class="grid two section">
+    <div class="card"><h2>Функции за 30 дней</h2><p class="muted" style="margin-top:-8px">Доля активных пользователей, которые хоть раз ею воспользовались</p><div id="features"></div></div>
+    <div class="card"><h2>Объём за 30 дней</h2><div id="usage"></div>
+      <h2 style="margin-top:22px">Модели распознавания</h2><div id="models"></div></div>
+  </div>
+
+  <div class="grid two section">
+    <div class="card"><h2>Вставка текста</h2><div id="insert"></div></div>
+    <div class="card"><h2>Онбординг</h2><div id="funnel"></div></div>
+  </div>
+
+  <div class="card section"><h2>Настройки у активных пользователей</h2><div id="settings" class="grid two"></div></div>
+
+  <div class="grid two section">
+    <div class="card"><h2>Версии и системы</h2><div id="versions"></div></div>
+    <div class="card"><h2>Скачивание моделей</h2><div id="model-downloads"></div></div>
+  </div>
+</main>
+<script>
+const NAMES = {
+  dict_replacements: "Словарь: сработали замены", dict_suggest_shown: "Словарь: показана подсказка",
+  "dict_suggest.accepted": "Словарь: подсказку приняли", history_copy: "История: скопировали запись",
+  paste_last: "Вставить последнее", spoken_send: "Отправка голосом", screenshots: "Снимки экрана",
+  feedback_sent: "Отправили отзыв", "screen.history": "Открыли Главную", "screen.dictionary": "Открыли Словарь",
+  "screen.model": "Открыли Модель", "settings_tab.general": "Настройки: Основные",
+  "settings_tab.dictation": "Настройки: Диктовка", "settings_tab.shortcuts": "Настройки: Сочетания",
+  "settings_tab.snapshots": "Настройки: Снимки",
+  hotkey_mode: "Способ записи", insertion_mode: "Способ вставки", speech_model: "Модель",
+  save_history: "Хранить историю", save_audio: "Хранить аудио", remove_fillers: "Убирать слова-паразиты",
+  spoken_punctuation: "Пунктуация голосом", literal_formatting: "Команды форматирования", lowercase_mode: "Без заглавной и точки",
+  continuous_dictation: "Непрерывная диктовка", smart_capitalization: "Умные заглавные", duck_output: "Приглушать звук",
+  pause_media: "Пауза музыки", sounds: "Звуки записи", launch_at_login: "Автозапуск", show_in_dock: "Иконка в Доке",
+  theme: "Тема", mic_selection: "Выбор микрофона", dictionary_words: "Слов в словаре", auto_dictionary: "Автообучение словаря",
+  pronunciation_matching: "Сверка произношения", vocabulary_boost: "Усиление словаря", paste_last_shortcut: "Сочетание «вставить последнее»",
+  cancel_shortcut: "Сочетание отмены", copy_to_clipboard: "Копировать в буфер", return_to_field: "Возвращать в поле",
+  skip_silent: "Пропускать тишину", app_language: "Язык интерфейса", dictation_language: "Язык диктовки",
+  show_paste_alerts: "Предупреждать о невставке", undelivered_card: "Карточка невставленного текста",
+  shortcut_count: "Сочетаний записи", accent: "Акцент",
+};
+const VALUE_NAMES = { "1": "вкл", "0": "выкл", toggle: "нажатие", hold: "удержание", automatic: "удержание + двойное",
+  reliablepaste: "надёжная", reliable_paste: "надёжная", standard: "обычная", system: "как в системе", manual: "вручную", light: "светлая", dark: "тёмная" };
+const OUTCOMES = { dispatched: "вставлено", empty_text: "пустой текст", accessibility_not_trusted: "нет доступа",
+  clipboard_snapshot_failed: "буфер не сохранён", clipboard_write_failed: "буфер не записан", paste_command_failed: "вставка не сработала",
+  target_unavailable: "поле пропало", target_restore_failed: "не вернулись в поле", no_editable_target: "некуда вставить",
+  paste_not_landed: "текст не появился", clipboard: "через буфер", direct: "напрямую", clipboard_fallback: "запасной буфер",
+  not_attempted: "не пытались", accepted: "приняли", ignored: "проигнорировали", dismissed: "закрыли", timed_out: "истекло время" };
+const STEPS = ["welcome", "language", "voice_model", "permissions", "playground"];
+const STEP_NAMES = { welcome: "Приветствие", language: "Язык", voice_model: "Модель", permissions: "Разрешения", playground: "Проба" };
+
+const fmt = n => (n ?? 0).toLocaleString("ru-RU");
+const pct = (a, b) => b ? Math.round(100 * a / b) + "%" : "—";
+const el = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function rows(list, { total, label = r => r.name, value = r => r.count, note } = {}) {
+  if (!list.length) return '<div class="empty">Пока нет данных</div>';
+  const max = total || Math.max(...list.map(value), 1);
+  return "<table>" + list.map(r => `<tr><td>${esc(label(r))}<div class="bar"><i style="width:${Math.min(100, 100 * value(r) / max)}%"></i></div></td>`
+    + `<td class="n">${note ? note(r) : fmt(value(r))}</td></tr>`).join("") + "</table>";
+}
+
+function chart(series, keys, colors, fmtY = fmt) {
+  const w = 520, h = 180, pad = 26, n = series.length;
+  const max = Math.max(1, ...series.flatMap(s => keys.map(k => s[k] || 0)));
+  const x = i => pad + (w - pad - 6) * i / Math.max(n - 1, 1);
+  const y = v => h - 18 - (h - 34) * v / max;
+  let svg = `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img">`;
+  svg += `<text x="0" y="${y(max) + 4}">${fmtY(max)}</text><text x="0" y="${h - 14}">0</text>`;
+  keys.forEach((k, ki) => {
+    const pts = series.map((s, i) => `${x(i).toFixed(1)},${y(s[k] || 0).toFixed(1)}`).join(" ");
+    svg += `<polyline fill="none" stroke="${colors[ki]}" stroke-width="${ki ? 1.5 : 2.2}" points="${pts}"/>`;
+  });
+  [[0, "start"], [Math.floor(n / 2), "middle"], [n - 1, "end"]].forEach(([i, anchor]) => {
+    const d = series[i].date.slice(5).split("-").reverse().join(".");
+    svg += `<text x="${x(i)}" y="${h - 2}" text-anchor="${anchor}">${d}</text>`;
+  });
+  return svg + "</svg>";
+}
+
+function render(s) {
+  el("stamp").textContent = `Обновлено ${new Date(s.generated_at).toLocaleString("ru-RU")}. Только анонимные счётчики: без текста, звука, названий приложений и IP.`;
+  const u = s.users, d = s.downloads;
+  const kpis = [
+    [fmt(d.github_total), "скачали с сайта"],
+    [fmt(u.installs_total), "установок прислали статистику"],
+    [fmt(u.dau), "активны сегодня"],
+    [fmt(u.wau), "активны за 7 дней"],
+    [fmt(u.mau), "активны за 30 дней"],
+    [pct(u.week2_retention.retained, u.week2_retention.eligible), "остались на второй неделе"],
+    [fmt(s.usage.audio_hours) + " ч", "диктовки за 30 дней"],
+  ];
+  el("kpis").innerHTML = kpis.map(([v, l]) => `<div class="card kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+  const muted = getComputedStyle(document.documentElement).getPropertyValue("--muted").trim();
+  el("chart-users").innerHTML = chart(s.series, ["dau", "wau"], [accent, muted]);
+  el("chart-hours").innerHTML = chart(s.series, ["audio_hours"], [accent], v => v.toFixed ? v.toFixed(1) : v);
+
+  const ghDaily = Object.entries(d.github_daily).slice(-14).reverse();
+  el("downloads").innerHTML =
+    `<table><tr><td>С сайта (GitHub), всего</td><td class="n">${fmt(d.github_total)}</td></tr>`
+    + d.github_by_version.map(r => `<tr><td class="muted">${esc(r.tag)}</td><td class="n">${fmt(r.total)}</td></tr>`).join("")
+    + `<tr><td>Обновления через приложение</td><td class="n">${fmt(d.updates_total)}</td></tr>`
+    + Object.entries(d.updates_by_file).map(([f, c]) => `<tr><td class="muted">${esc(f)}</td><td class="n">${fmt(c)}</td></tr>`).join("")
+    + "</table>"
+    + (ghDaily.length ? "<h2 style='margin-top:18px'>С сайта по дням</h2><table>" + ghDaily.map(([dte, c]) => `<tr><td>${dte}</td><td class="n">${fmt(c)}</td></tr>`).join("") + "</table>" : "")
+    + `<p class="muted">${d.github_checked ? "Счётчик GitHub обновлён " + d.github_checked : "Счётчик GitHub ещё не обновлялся"}.</p>`;
+
+  const r1 = u.day1_retention, r2 = u.week2_retention;
+  el("retention").innerHTML =
+    `<table><tr><td>Вернулись на следующий день или позже</td><td class="n">${pct(r1.retained, r1.eligible)} <span class="muted">из ${fmt(r1.eligible)}</span></td></tr>`
+    + `<tr><td>Пользовались на второй неделе</td><td class="n">${pct(r2.retained, r2.eligible)} <span class="muted">из ${fmt(r2.eligible)}</span></td></tr></table>`
+    + (s.cohorts.length ? `<h2 style="margin-top:18px">По неделям установки</h2><table class="cohort"><tr><th>Неделя</th><th class="n">Установок</th>`
+      + [0,1,2,3,4,5,6,7].map(i => `<th class="n">${i + 1}-я</th>`).join("") + "</tr>"
+      + s.cohorts.map(c => `<tr><td>${c.week.slice(5).split("-").reverse().join(".")}</td><td class="n">${c.installs}</td>`
+        + [0,1,2,3,4,5,6,7].map(i => `<td class="n">${i < c.weeks.length ? pct(c.weeks[i], c.installs) : ""}</td>`).join("") + "</tr>").join("")
+      + "</table>" : "");
+
+  el("features").innerHTML = rows([...s.features].sort((a, b) => b.users - a.users), {
+    total: u.mau, label: r => NAMES[r.key] || r.key, value: r => r.users,
+    note: r => `${pct(r.users, u.mau)} <span class="muted">· ${fmt(r.count)} раз</span>`,
+  });
+
+  const us = s.usage;
+  el("usage").innerHTML = `<table>
+    <tr><td>Диктовок</td><td class="n">${fmt(us.dictations)}</td></tr>
+    <tr><td>Часов речи</td><td class="n">${fmt(us.audio_hours)}</td></tr>
+    <tr><td>Слов</td><td class="n">${fmt(us.words)}</td></tr>
+    <tr><td>Диктовали хотя бы раз</td><td class="n">${fmt(us.dictating_users)}</td></tr>
+    <tr><td>Диктовок на человека (медиана)</td><td class="n">${fmt(us.median_dictations_per_user)}</td></tr>
+    <tr><td>Минут на человека (медиана)</td><td class="n">${fmt(us.median_minutes_per_user)}</td></tr>
+    <tr><td>Средняя длина диктовки, с</td><td class="n">${fmt(us.median_seconds_per_dictation)}</td></tr>
+    <tr><td>Пустых записей</td><td class="n">${fmt(us.empty)}</td></tr>
+    <tr><td>Отменённых</td><td class="n">${fmt(us.cancelled)}</td></tr></table>`;
+  el("models").innerHTML = rows(s.models, { note: r => `${fmt(r.count)} <span class="muted">· ${fmt(r.users)} чел.</span>` });
+
+  el("insert").innerHTML = rows(s.insert_outcomes, { label: r => OUTCOMES[r.name] || r.name })
+    + "<h2 style='margin-top:18px'>Подсказки словаря</h2>" + rows(s.dict_suggest, { label: r => OUTCOMES[r.name] || r.name });
+
+  const f = s.funnel, start = f.started || 0;
+  const funnel = [{ name: "Начали онбординг", count: start }]
+    .concat(STEPS.map(st => ({ name: STEP_NAMES[st], count: f["viewed." + st] || 0 })))
+    .concat([{ name: "Проба удалась", count: f["tryout.success"] || 0 }, { name: "Закончили онбординг", count: f.completed || 0 }]);
+  el("funnel").innerHTML = rows(funnel, { total: start || undefined, note: r => `${fmt(r.count)} <span class="muted">· ${pct(r.count, start)}</span>` });
+
+  const keys = Object.keys(s.settings);
+  el("settings").innerHTML = keys.length ? keys.map(k => {
+    const dist = s.settings[k], total = Object.values(dist).reduce((a, b) => a + b, 0);
+    return `<div><b>${esc(NAMES[k] || k)}</b>` + rows(Object.entries(dist).map(([name, count]) => ({ name, count })), {
+      total, label: r => (k === "shortcut_count" ? r.name : VALUE_NAMES[r.name] || r.name), note: r => pct(r.count, total) }) + "</div>";
+  }).join("") : '<div class="empty">Пока нет данных</div>';
+
+  const block = (title, obj) => `<h2 style="margin-top:4px">${title}</h2>` + rows(Object.entries(obj).map(([name, count]) => ({ name, count })));
+  el("versions").innerHTML = block("Версия mVoice", s.versions) + block("macOS", s.os) + block("Язык интерфейса", s.langs) + block("Процессор", s.chips);
+  el("model-downloads").innerHTML = rows(Object.entries(s.model_downloads).map(([name, count]) => ({ name, count })), {
+    label: r => r.name.replace(":", " · ").replace("succeeded", "успешно").replace("failed", "ошибка").replace("cancelled", "отменено").replace("interrupted", "прервано") })
+    + `<p class="muted">Медиана скачивания: ${fmt(s.model_download_median_s)} с</p>`;
+}
+
+fetch("api/summary").then(r => r.json()).then(render).catch(e => { el("stamp").textContent = "Не удалось загрузить: " + e; });
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+[Unit]
+Description=mVoice: count downloads every 6 hours
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*-*-* 00/6:05:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

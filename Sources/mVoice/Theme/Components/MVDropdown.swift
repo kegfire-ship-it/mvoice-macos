@@ -65,8 +65,9 @@ struct MVDropdownChevron: View {
     var tone: Color?
 
     var body: some View {
-        Image(systemName: "chevron.up.chevron.down")
-            .font(.mvSystem(size: 10, weight: .semibold))
+        // One down chevron: the stacked up/down pair reads as a stock macOS control.
+        Image(systemName: "chevron.down")
+            .font(.mvSystem(size: 9, weight: .bold))
             .foregroundStyle(self.tone ?? self.theme.palette.secondaryText)
             .accessibilityHidden(true)
     }

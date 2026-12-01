@@ -133,6 +133,8 @@ struct ContentView: View {
     @StateObject private var mouseTracker = MousePositionTracker()
     @EnvironmentObject private var menuBarManager: MenuBarManager
     @ObservedObject private var settings = SettingsStore.shared
+    /// Interface language: a switch redraws the window in place (sidebar and pages are rebuilt).
+    @ObservedObject private var language = AppLanguageObserver.shared
 
     /// Computed properties to access shared services from AppServices container
     /// This maintains backward compatibility with the existing code while
@@ -243,6 +245,7 @@ struct ContentView: View {
                 } else {
                     NavigationSplitView(columnVisibility: self.$columnVisibility) {
                         self.sidebarContent
+                            .id(self.language.language)
                             .frame(minWidth: self.windowMetrics.sidebarWidth, maxWidth: self.windowMetrics.sidebarMaxWidth)
                             .navigationSplitViewColumnWidth(
                                 min: self.windowMetrics.sidebarWidth,
@@ -256,6 +259,7 @@ struct ContentView: View {
                         // whenever a page's content minimum doesn't fit. Window minimums live in
                         // `windowSizing` (AppTheme.Metrics.Window), not in the pages.
                         self.detailView
+                            .id(self.language.language)
                             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                             .onGeometryChange(for: CGFloat.self) { geometry in
                                 (geometry.size.width * 0.1).rounded()
@@ -280,6 +284,7 @@ struct ContentView: View {
 
         return withToolbar
             .environment(\.mvToolbarTrailingInset, self.toolbarTrailingInset)
+            .environment(\.locale, self.language.language.locale)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 self.refreshAccessibilityPermissionState()
             }
@@ -292,12 +297,19 @@ struct ContentView: View {
             .onAppear {
                 ReadyTipPresenter.shared.showIfForced(self.menuBarManager)
                 MVUpdater.shared.attach(self.menuBarManager)
+                MVSupportPrompt.shared.attach(self.menuBarManager)
             }
             #if DEBUG
             // Local UI diagnostics, same defaults gate as GlobalHotkeyManager+DebugTrigger.
             .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.kegfire.mvoice.dev.toggleSidebar"))) { note in
                 guard UserDefaults.standard.bool(forKey: "MVoiceDebugRemoteToggleEnabled"), AppSlot.acceptsDebugNotification(note) else { return }
                 self.toggleSidebar()
+            }
+            // Payload: ru, en or system. Switches the interface language live, as the pickers do.
+            .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.kegfire.mvoice.dev.setLanguage"))) { note in
+                guard UserDefaults.standard.bool(forKey: "MVoiceDebugRemoteToggleEnabled"), AppSlot.acceptsDebugNotification(note),
+                      let preference = AppSlot.debugPayload(note).flatMap(AppLanguagePreference.init(rawValue:)) else { return }
+                AppLanguage.switchTo(preference)
             }
             .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.kegfire.mvoice.dev.openSettings"))) { note in
                 guard UserDefaults.standard.bool(forKey: "MVoiceDebugRemoteToggleEnabled"), AppSlot.acceptsDebugNotification(note) else { return }
@@ -718,11 +730,20 @@ struct ContentView: View {
         )
     }
 
-    private func recordDictationUsage() {
+    /// Counts a dictation, its seconds of speech and its number of words (never the words).
+    private func recordDictationUsage(text: String, cancelled: Bool, spokenSend: Bool) {
+        let audioMilliseconds = self.asr.consumeLastCapturedAudioMilliseconds()
+        if cancelled {
+            AnalyticsService.shared.recordCancelledDictation()
+            return
+        }
         AnalyticsService.shared.recordUsage(
             mode: .dictation,
-            transcriptionModel: self.settings.selectedSpeechModel.analyticsDescriptor
+            transcriptionModel: self.settings.selectedSpeechModel.analyticsDescriptor,
+            audioMilliseconds: audioMilliseconds,
+            words: text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
         )
+        if spokenSend { AnalyticsService.shared.recordSpokenSend() }
     }
 
     // MARK: - Mode Transition Handler
@@ -733,6 +754,7 @@ struct ContentView: View {
 
         if oldValue != newValue {
             self.clearShortcutRecordingMode()
+            if let newValue { AnalyticsService.shared.recordScreen(newValue) }
         }
 
         // Set up state for the new mode
@@ -787,6 +809,7 @@ struct ContentView: View {
         self.clearShortcutRecordingMode()
         self.resetSettingsSearch()
         self.settingsNavigation.present(section)
+        AnalyticsService.shared.recordSettingsTab(section)
     }
 
     /// From the keycaps on Главная: Клавиши opens and that shortcut's row blinks.
@@ -1143,6 +1166,7 @@ struct ContentView: View {
             self.clearShortcutRecordingMode()
         }
         self.settingsNavigation.selectedSection = section
+        AnalyticsService.shared.recordSettingsTab(section)
         self.settingsSearchScrollRequest += 1
     }
 
@@ -1809,6 +1833,7 @@ struct ContentView: View {
         let correctionRecording = self.asr.consumeCorrectionRecording()
         let transcriptionDurationMilliseconds = self.asr.consumeLastFinalTranscriptionDurationMs()
         let parakeetProcessingDurationMilliseconds = self.asr.consumeLastFinalParakeetProcessingMs()
+        let recordedSeconds = self.asr.consumeLastCompletedRecordingSeconds()
         DebugLogger.shared.info(
             "Stop transcription result | chars=\(transcribedText.count) | empty=\(transcribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)",
             source: "ContentView"
@@ -1827,6 +1852,12 @@ struct ContentView: View {
                 }
             }
             if route == .normal {
+                _ = self.asr.consumeLastCapturedAudioMilliseconds()
+                if self.asr.lastStopOutcome == .failed {
+                    AnalyticsService.shared.recordFailedDictation()
+                } else {
+                    AnalyticsService.shared.recordEmptyDictation()
+                }
                 self.recordEmptyDictationPerformance(startedAt: pipelineStartedAt, asrMs: transcriptionDurationMilliseconds)
             }
             // Finish the same short exit transition even when no text is emitted.
@@ -1860,7 +1891,15 @@ struct ContentView: View {
             normalizedTranscribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         let transcriptionModelInfo = self.currentTranscriptionModelInfo()
-        self.recordDictationUsage()
+        self.recordDictationUsage(
+            text: normalizedTranscribedText,
+            cancelled: cancelledAtASRStop,
+            spokenSend: spokenSendParse.shouldSend
+        )
+        if route == .normal, !cancelledAtASRStop {
+            // Local only: total dictation time for the rare «Поддержать автора» card.
+            MVSupportPrompt.shared.dictationFinished(seconds: recordedSeconds, menuBar: self.menuBarManager)
+        }
         finalText = normalizedTranscribedText
 
         finalText = textNormalizer.preservingLiteralCommands(in: finalText, from: normalizedTranscribedText)
@@ -2516,6 +2555,7 @@ struct ContentView: View {
     /// system clipboard, and unlike reprocess, it pastes the existing text verbatim (no new
     /// history entry, no reformatting). Useful when the original auto-insert dropped the tail.
     private func pasteLastDictationFromHistory() {
+        AnalyticsService.shared.recordPasteLast()
         guard let last = TranscriptionHistoryStore.shared.entries.first else {
             DebugLogger.shared.info("Actions: Paste requested but history is empty", source: "ContentView")
             return

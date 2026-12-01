@@ -48,6 +48,7 @@ final class DictionaryCorrectionOverlayController {
         self.dismissTask?.cancel()
         self.session?.cancel()
         self.outcomeHandler = onOutcome
+        AnalyticsService.shared.recordDictionarySuggestionShown()
         self.entriesBeforeAdd = nil
         self.entriesAfterAdd = nil
 
@@ -337,6 +338,7 @@ final class DictionaryCorrectionOverlayController {
 
     private func reportOutcome(_ outcome: AutomaticDictionarySuggestionOutcome) {
         guard let outcomeHandler = self.outcomeHandler else { return }
+        AnalyticsService.shared.recordDictionarySuggestionOutcome(outcome)
         self.outcomeHandler = nil
         outcomeHandler(outcome)
     }
@@ -464,7 +466,10 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
     private var isTraining: Bool { self.session.screen == .training }
     private var isNegative: Bool { self.session.candidate.negativeCorrection != nil }
 
-    var body: some View {
+    // Own window: follows a live interface-language switch (LiveLocalization.swift).
+    var body: some View { self.liveLanguageContent.mvLiveLanguage() }
+
+    @ViewBuilder private var liveLanguageContent: some View {
         self.card
             .frame(maxWidth: self.fillsPanel ? .infinity : nil, maxHeight: self.fillsPanel ? .infinity : nil, alignment: .bottom)
             .onChange(of: self.pronunciationEnabled) { _, enabled in

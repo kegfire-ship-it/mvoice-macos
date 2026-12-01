@@ -1,0 +1,19 @@
+[Unit]
+Description=mVoice anonymous usage statistics (receiver + dashboard)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/mvoice-stats/server.py
+User=mvoice-stats
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StateDirectory=mvoice-stats
+StateDirectoryMode=0700
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -111,6 +111,15 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             Task { @MainActor [weak self] in self?.queuePasteRecovery(transcript: transcript, verificationID: verificationID, unverified: unverified) }
         }
 
+        // A live interface-language switch rebuilds the menu bar menu in the new language.
+        NotificationCenter.default.publisher(for: .mvAppLanguageDidChange)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.statusMenuItem != nil else { return }
+                self.buildMenuStructure()
+            }
+            .store(in: &self.cancellables)
+
         // Subscribe to recording state changes
         asrService.$isRunning
             .receive(on: DispatchQueue.main)

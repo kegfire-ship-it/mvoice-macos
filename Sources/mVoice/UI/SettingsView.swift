@@ -103,10 +103,21 @@ struct SettingsView: View {
             set: { preference in
                 guard preference != self.languagePreference else { return }
                 self.languagePreference = preference
-                AppLanguagePreference.current = preference
-                AppLanguage.applyDictationLanguage(AppLanguage.resolve(preference), to: self.settings)
+                let changesLanguage = AppLanguage.resolve(preference) != AppLanguage.current
+                AppLanguage.switchTo(preference)
+                if changesLanguage {
+                    AppLanguage.applyDictationLanguage(AppLanguage.current, to: self.settings)
+                }
             }
         )
+    }
+
+    private var languagePreferenceTitle: String {
+        switch self.languagePreference {
+        case .system: String(localized: "Системный")
+        case .russian: "Русский"
+        case .english: "English"
+        }
     }
 
     private var languagePreferenceRow: some View {
@@ -115,24 +126,18 @@ struct SettingsView: View {
                 Text("Язык")
                     .font(self.theme.typography.bodyStrong)
                 Spacer()
-                Picker("Язык", selection: self.languagePreferenceBinding) {
+                MVDropdownPicker(
+                    String(localized: "Язык"),
+                    selectedTitle: self.languagePreferenceTitle,
+                    selection: self.languagePreferenceBinding
+                ) {
                     Text("Системный").tag(AppLanguagePreference.system)
                     Text(verbatim: "Русский").tag(AppLanguagePreference.russian)
                     Text(verbatim: "English").tag(AppLanguagePreference.english)
                 }
-                .labelsHidden()
+                .mvDropdownStyle()
                 .focusEffectDisabled()
                 .fixedSize()
-            }
-            if AppLanguage.resolve(self.languagePreference) != AppLanguage.current {
-                HStack(spacing: 12) {
-                    Text("Перезапустите mVoice, чтобы сменить язык.")
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.settingsSecondaryText)
-                    Spacer(minLength: 0)
-                    Button("Перезапустить") { AppDelegate.restartAfterSaving() }
-                        .mvOutlinedButton()
-                }
             }
         }
     }
@@ -209,7 +214,10 @@ struct SettingsView: View {
                                 footnote: String(localized: "Может потребоваться перезапуск приложения."),
                                 isOn: Binding(
                                     get: { !SettingsStore.shared.hideFromDockAndAppSwitcher },
-                                    set: { SettingsStore.shared.hideFromDockAndAppSwitcher = !$0 }
+                                    set: {
+                                        SettingsStore.shared.hideFromDockAndAppSwitcher = !$0
+                                        DockIconCleanup.showInDockChanged(to: $0)
+                                    }
                                 )
                             )
                             .settingsSearchTarget(.dockVisibility)
@@ -223,6 +231,9 @@ struct SettingsView: View {
                     self.updatesCard
                         .shownInSettingsSection(.general, selectedSection: self.selectedSection)
                 }
+
+                UsageStatsSettingsCard(titleText: self.settingsTitleText, secondaryText: self.settingsSecondaryText)
+                    .shownInSettingsSection(.general, selectedSection: self.selectedSection)
 
                 if self.asr.micStatus != .authorized {
                     // Only surface microphone permission when the user needs to act.
@@ -2513,7 +2524,7 @@ private struct MVPreviewTilePressStyle: ButtonStyle {
 enum ShortcutChipMetrics {
     static let height: CGFloat = 32
     static let trashSlot: CGFloat = 36
-    static let recordingTitle = String(localized: "Нажмите сочетание")
+    static var recordingTitle: String { String(localized: "Нажмите сочетание") }
 }
 
 /// The shortcut as separate keycaps (⌃ ⌥ D), like keys on a keyboard. Recording swaps them for

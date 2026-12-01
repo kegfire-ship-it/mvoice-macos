@@ -335,6 +335,7 @@ final class ScreenshotRegionService {
             guard let png = Self.pngData(image) else { throw ScreenshotError.encodingFailed }
             let url = try ScreenshotFiles.write(png)
             if Self.playsSound { Self.playShutter() }
+            AnalyticsService.shared.recordScreenshot()
             if Self.usesTray {
                 ScreenshotTrayController.shared.add(url: url, png: png, image: image)
             } else {

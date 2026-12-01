@@ -215,6 +215,8 @@ struct SettingsPersistentScrollView<Content: View>: NSViewRepresentable {
     private func hostedContent(_ coordinator: Coordinator) -> AnyView {
         AnyView(
             self.content
+                // Its own hosting view: the window's locale doesn't reach it.
+                .mvLiveLanguage()
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .top)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in

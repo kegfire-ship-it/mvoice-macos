@@ -15,6 +15,9 @@ struct MVOnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var settings = SettingsStore.shared
+    /// A language switch redraws the current page in place, without a transition; the step and
+    /// the model download stay.
+    @ObservedObject private var language = AppLanguageObserver.shared
 
     @Binding var currentStep: Int
     let accessibilityEnabled: Bool
@@ -167,6 +170,9 @@ struct MVOnboardingView: View {
                     .padding(.bottom, 22)
                     ZStack(alignment: .top) {
                         self.page
+                            // Only a step change swaps the page (with its transition). A language
+                            // switch redraws it in place: `body` observes `language`, so its
+                            // strings are made again and `Text` follows the window's locale.
                             .id(self.step)
                             .transition(self.pageTransition)
                     }
@@ -325,14 +331,22 @@ struct MVOnboardingView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(MVCardSurface(cornerRadius: 14))
 
+            // Statistics are on by default, so the first screen says so plainly.
+            Text("mVoice отправляет анонимную статистику: сколько диктуют и какими функциями пользуются. Без текста и звука. Выключается в Настройках.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 12)
+
             self.languageRow
                 .padding(.top, 14)
         }
     }
 
-    /// Interface and dictation language, from the system by default. A new choice restarts
-    /// mVoice right away: the interface language is read once at launch, and onboarding
-    /// reopens on this same step.
+    /// Interface and dictation language, from the system by default. A new choice switches
+    /// the whole interface right away, without a restart.
     private var languageRow: some View {
         HStack(spacing: 12) {
             // Both words, so either reader finds it.
@@ -341,7 +355,7 @@ struct MVOnboardingView: View {
                 .foregroundStyle(.secondary)
             Spacer(minLength: 8)
             Picker(selection: Binding(
-                get: { AppLanguage.current },
+                get: { self.language.language },
                 set: { self.chooseLanguage($0) }
             )) {
                 Text(verbatim: "Русский").tag(AppLanguage.russian)
@@ -359,10 +373,9 @@ struct MVOnboardingView: View {
 
     private func chooseLanguage(_ language: AppLanguage) {
         guard language != AppLanguage.current else { return }
-        AppLanguagePreference.current = language == .russian ? .russian : .english
+        AppLanguage.switchTo(language == .russian ? .russian : .english)
         AppLanguage.applyDictationLanguage(language, to: self.settings)
-        DebugLogger.shared.info("Onboarding language changed to \(language.code), restarting", source: "Onboarding")
-        AppDelegate.restartAfterSaving()
+        DebugLogger.shared.info("Onboarding language changed to \(language.code)", source: "Onboarding")
     }
 
     private func benefit(_ icon: String, _ title: LocalizedStringKey, _ text: LocalizedStringKey) -> some View {
@@ -538,16 +551,19 @@ struct MVOnboardingView: View {
                             Text("Микрофон")
                                 .font(.system(size: 13, weight: .medium))
                             Spacer(minLength: 8)
-                            Picker("Микрофон", selection: Binding(
-                                get: { self.selectedInputUID },
-                                set: { self.selectInput(uid: $0) }
-                            )) {
+                            MVDropdownPicker(
+                                String(localized: "Микрофон"),
+                                selectedTitle: (self.inputDevices.first { $0.uid == self.selectedInputUID } ?? self.inputDevices.first)?.name ?? "",
+                                selection: Binding(
+                                    get: { self.selectedInputUID },
+                                    set: { self.selectInput(uid: $0) }
+                                )
+                            ) {
                                 ForEach(self.inputDevices, id: \.uid) { device in
                                     Text(device.name).tag(device.uid)
                                 }
                             }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
+                            .mvDropdownStyle()
                             .fixedSize()
                             .focusEffectDisabled()
                         }

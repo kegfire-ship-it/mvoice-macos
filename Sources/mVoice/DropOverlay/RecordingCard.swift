@@ -162,7 +162,10 @@ final class RecordingCardSlot: ObservableObject {
 struct RecordingCardSlotView: View {
     @ObservedObject var slot: RecordingCardSlot
 
-    var body: some View {
+    // Own window: follows a live interface-language switch (LiveLocalization.swift).
+    var body: some View { self.liveLanguageContent.mvLiveLanguage() }
+
+    @ViewBuilder private var liveLanguageContent: some View {
         ZStack {
             if let card = slot.card {
                 RecordingCardView(model: card).id(ObjectIdentifier(card))

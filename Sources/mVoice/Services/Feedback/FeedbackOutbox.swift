@@ -206,6 +206,7 @@ final class FeedbackOutbox: ObservableObject {
             switch status {
             case 200 ..< 300:
                 try? FileManager.default.removeItem(at: folder)
+                AnalyticsService.shared.recordFeedbackSent()
                 return .sent
             case 413 where shrinkLevel < Self.shrinkSteps.count && Self.hasImages(report):
                 // Too large: send the screenshots again as smaller JPEGs.

@@ -159,7 +159,7 @@ struct HintCardPreview: View {
     @StateObject private var ticker = HintTicker()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let words = String(localized: "Привет, это раскрытый вид: слова появляются, пока вы говорите").split(separator: " ").map(String.init)
+    private static var words: [String] { String(localized: "Привет, это раскрытый вид: слова появляются, пока вы говорите").split(separator: " ").map(String.init) }
 
     var body: some View {
         RecordingCardView(model: self.model)

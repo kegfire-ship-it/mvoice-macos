@@ -1764,6 +1764,11 @@ final class ASRService: ObservableObject {
     private let audioBuffer = ThreadSafeAudioBuffer()
 
     private var lastCompletedAudioSnapshot: DictationAudioSnapshot?
+    /// Seconds of speech in the last finished dictation (nil for dictionary training captures).
+    /// Feeds the local usage counter only: see `MVUsageTotals`.
+    private var lastCompletedRecordingSeconds: Double?
+    /// Length of the last recording that produced text, for usage statistics (16 kHz mono).
+    private var lastCapturedAudioMilliseconds: Int?
     private var lastDictionaryLearningRecording: DictionaryLearningRecording?
     private var dictionaryLearningExpiryTask: Task<Void, Never>?
     private var lastCorrectionRecording: DictionaryCorrectionRecording?
@@ -1881,6 +1886,17 @@ final class ASRService: ObservableObject {
         let snapshot = self.lastCompletedAudioSnapshot
         self.lastCompletedAudioSnapshot = nil
         return snapshot
+    }
+
+    func consumeLastCompletedRecordingSeconds() -> Double? {
+        let seconds = self.lastCompletedRecordingSeconds
+        self.lastCompletedRecordingSeconds = nil
+        return seconds
+    }
+
+    func consumeLastCapturedAudioMilliseconds() -> Int? {
+        defer { self.lastCapturedAudioMilliseconds = nil }
+        return self.lastCapturedAudioMilliseconds
     }
 
     func consumeLastFinalTranscriptionDurationMs() -> Int? {
@@ -3182,6 +3198,7 @@ final class ASRService: ObservableObject {
             self.lastDictionaryTrainingResult = nil
         }
         self.lastCompletedAudioSnapshot = nil
+        self.lastCompletedRecordingSeconds = nil
         self.retainDictionaryLearningRecording(nil)
         self.retainCorrectionRecording(nil)
         let stopStartedAt = Date().timeIntervalSince1970
@@ -3558,7 +3575,7 @@ final class ASRService: ObservableObject {
             let textWithoutFillers = ASRService.removeFillerWords(ASRService.removeUnknownTokens(result.text))
             let dictionaryText = useDictionaryTrainingPath
                 ? textWithoutFillers
-                : ASRService.applyCustomDictionary(textWithoutFillers)
+                : ASRService.applyCustomDictionary(textWithoutFillers, countsForUsageStats: true)
             let outputText = useDictionaryTrainingPath
                 ? dictionaryText
                 : ASRService.applySpokenPunctuationFormatting(dictionaryText)
@@ -3570,6 +3587,10 @@ final class ASRService: ObservableObject {
                 .benchmarkLog(
                     "stop_end result=success totalMs=\(self.elapsedMilliseconds(since: stopStartedAt)) recordingAgeMs=\(self.elapsedMilliseconds(since: self.benchmarkRecordingStartedAt)) cleanedChars=\(outputText.count)"
                 )
+            if !isolatedDictionaryCapture {
+                self.lastCompletedRecordingSeconds = Double(capturedPCM.count) / 16_000
+            }
+            self.lastCapturedAudioMilliseconds = isolatedDictionaryCapture ? nil : capturedPCM.count / 16
             if !isolatedDictionaryCapture,
                SettingsStore.shared.saveTranscriptionHistory,
                SettingsStore.shared.saveAudioWithTranscriptionHistory,
@@ -6789,7 +6810,7 @@ final class ASRService: ObservableObject {
     /// Replaces trigger words/phrases with their designated replacements.
     /// Uses case-insensitive matching with word boundaries.
     /// Optimized: caches compiled regexes to avoid per-call compilation overhead.
-    static func applyCustomDictionary(_ text: String) -> String {
+    static func applyCustomDictionary(_ text: String, countsForUsageStats: Bool = false) -> String {
         // Built-in spellings always exist, so the compiled patterns decide whether there is work.
 
         // Rebuild cache if needed (lazy initialization)
@@ -6820,6 +6841,7 @@ final class ASRService: ObservableObject {
         // Defaults cannot consume an explicit user phrase. Apply user rules last so a
         // default's corrected spelling can also follow the user's chosen replacement.
         result = self.applyBuiltInDictionary(to: result, onReplacement: recordReplacement)
+        var userReplacementCount = 0
         for pattern in self.cachedDictionaryPatterns {
             result = DictionaryReplacementProtection.replacingMatches(
                 in: result,
@@ -6827,10 +6849,12 @@ final class ASRService: ObservableObject {
                 template: pattern.template,
                 canonical: pattern.canonical,
                 onReplacement: { range, heard, replacement in
+                    userReplacementCount += 1
                     recordReplacement(pattern, range, heard, replacement)
                 }
             )
         }
+        if countsForUsageStats { AnalyticsService.shared.recordDictionaryReplacements(userReplacementCount) }
         if replacementCount > DictionaryReplacementDiagnostics.maximumEvents {
             DebugLogger.shared.info(
                 "DICTIONARY_REPLACEMENT_SUMMARY total=\(replacementCount) " +

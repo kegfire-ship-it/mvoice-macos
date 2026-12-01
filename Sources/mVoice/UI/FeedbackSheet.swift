@@ -30,7 +30,7 @@ struct FeedbackSheet: View {
     private let systemSummary = FeedbackSystemInfo.summary()
     private static let width: CGFloat = 500
     private static let stageHeight: CGFloat = 340
-    private static let hint = String(localized: "Скриншот или другой файл до 10 МБ. Можно перетащить в поле.")
+    private static var hint: String { String(localized: "Скриншот или другой файл до 10 МБ. Можно перетащить в поле.") }
 
     private var dark: Bool { self.colorScheme == .dark }
     private var canSend: Bool {

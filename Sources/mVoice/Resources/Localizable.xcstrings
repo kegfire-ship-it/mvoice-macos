@@ -9659,16 +9659,6 @@
         }
       }
     },
-    "Перезапустите mVoice, чтобы сменить язык.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restart mVoice to change the language."
-          }
-        }
-      }
-    },
     "Перезапустить": {
       "localizations": {
         "en": {
@@ -13497,6 +13487,208 @@
           "stringUnit": {
             "state": "translated",
             "value": "Эту модель нельзя проверить в текущей версии mVoice, поэтому она не скачивается. Обновите приложение."
+          }
+        }
+      }
+    },
+    "Убрать значок mVoice из Dock?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove the mVoice icon from the Dock?"
+          }
+        }
+      }
+    },
+    "Значок закреплён в Dock, поэтому остаётся там, даже когда mVoice только в строке меню. Если снова включить «Показывать в Dock», значок вернётся.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The icon is pinned to the Dock, so it stays there even when mVoice lives only in the menu bar. Turn “Show in Dock” back on and the icon comes back."
+          }
+        }
+      }
+    },
+    "Убрать из Dock": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from Dock"
+          }
+        }
+      }
+    },
+    "Оставить": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep"
+          }
+        }
+      }
+    },
+    "Вы надиктовали уже %lld часов": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "You've dictated %lld hour so far"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "You've dictated %lld hours so far"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Вы надиктовали уже %lld час"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Вы надиктовали уже %lld часа"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Вы надиктовали уже %lld часов"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Вы надиктовали уже %lld часа"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Поддержать": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Support"
+          }
+        }
+      }
+    },
+    "Похоже, вам нравится mVoice": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looks like you enjoy mVoice"
+          }
+        }
+      }
+    },
+    "Привет, я Макс. Делаю mVoice сам и отдаю бесплатно. Если хотите, можно поддержать автора через PayPal, сумму выбираете вы. Спрашиваю только один раз.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hi, I'm Max. I make mVoice on my own and give it away for free. If you'd like, you can support the author through PayPal, and you choose the amount. I'm only asking once."
+          }
+        }
+      }
+    },
+    "Ниже последняя отправленная сводка.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Below is the last summary sent."
+          }
+        }
+      }
+    },
+    "Отправлять анонимную статистику": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send anonymous statistics"
+          }
+        }
+      }
+    },
+    "Только числа: сколько диктовок и минут, какими функциями пользуются. Без текста, звука, названий приложений и окон. Помогает понять, что улучшать.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Numbers only: how many dictations and minutes, which features are used. No text, audio, app or window names. Helps decide what to improve."
+          }
+        }
+      }
+    },
+    "Ниже сводка, которая уйдёт следующей.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Below is the summary that will be sent next."
+          }
+        }
+      }
+    },
+    "Раз в несколько часов mVoice отправляет на maxkegfire.com такую сводку. install_id — случайный номер этой установки, он ни с чем не связан и стирается, если выключить статистику. IP-адрес не сохраняется.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every few hours mVoice sends a summary like this to maxkegfire.com. install_id is a random number for this installation; it is not linked to anything and is erased when you turn statistics off. The IP address is not stored."
+          }
+        }
+      }
+    },
+    "Статистика": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Statistics"
+          }
+        }
+      }
+    },
+    "Что отправляется": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What is sent"
+          }
+        }
+      }
+    },
+    "mVoice отправляет анонимную статистику: сколько диктуют и какими функциями пользуются. Без текста и звука. Выключается в Настройках.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mVoice sends anonymous statistics: how much people dictate and which features they use. No text or audio. You can turn it off in Settings."
           }
         }
       }

@@ -102,6 +102,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let isTrueFirstOpen = AnalyticsIdentityStore.shared.ensureFirstOpenRecorded()
         SettingsStore.shared.bootstrapOnboardingState(isTrueFirstOpen: isTrueFirstOpen)
 
+        AnalyticsService.shared.settingsSnapshotProvider = { SettingsStore.shared.usageStatsSnapshot() }
+        if isTrueFirstOpen { AnalyticsService.shared.recordFirstOpen() }
         AnalyticsService.shared.bootstrap()
 
         // mVoice: обновления через Sparkle (фоновая проверка раз в сутки).
@@ -138,7 +140,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // Launch only after this process exits: never overlap two app instances.
             let helper = Process()
             helper.executableURL = URL(fileURLWithPath: "/bin/sh")
-            let waitForExit = "i=0; while kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -lt 120 ] || exit 1; sleep 1; done; exec /usr/bin/open \"$2\""
+            let waitForExit = "i=0; while kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -lt 1200 ] || exit 1; sleep 0.1; done; exec /usr/bin/open \"$2\""
             helper.arguments = ["-c", waitForExit, "mvoice-restart", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
             do { try helper.run() } catch {
                 DebugLogger.shared.error("Could not schedule relaunch: \(error)", source: "AppDelegate")
